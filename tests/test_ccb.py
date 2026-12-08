@@ -2,6 +2,7 @@
 same layout for cases the single sample does not cover (spending, FX, deposits, no rows)."""
 
 import dataclasses
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -10,10 +11,11 @@ import pytest
 from autobill.fetch.message import RawMessage
 from autobill.model import TxnType
 from autobill.parse.base import TemplateChanged
-from autobill.parse.ccb import CcbHtmlParser
+from autobill.parse.ccb import CcbHtmlParser, CcbPdfParser, _Statement, pdf_rows, pdf_text
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ccb" / "ccb_visa_2026-07.eml"
 SPENDING = FIXTURE.with_name("ccb_visa_2026-06.eml")  # 69 rows, travel in Europe
+RESENT = FIXTURE.with_name("ccb_visa_2026-11_resent.eml")  # sent again on request: a PDF
 D = Decimal
 parser = CcbHtmlParser()
 
@@ -118,7 +120,9 @@ def test_repayment_sign_is_kept():
 def test_matches_only_ccb():
     for path in sorted(FIXTURE.parent.parent.rglob("*.eml")):
         msg = RawMessage.from_bytes(path.read_bytes())
-        assert parser.matches(msg) == (path.parent.name == "ccb"), path.name
+        ccb = path.parent.name == "ccb"
+        assert parser.matches(msg) == (ccb and path != RESENT), path.name
+        assert CcbPdfParser().matches(msg) == (path == RESENT), path.name
 
 
 @pytest.mark.parametrize(
@@ -334,3 +338,64 @@ def test_money_in_types(description, kind):
     from autobill.parse.ccb import _classify
 
     assert _classify(description, Decimal("-12.34")) == kind
+
+
+# --- the statement sent again on request: a PDF (docs/banks/ccb.md §8) -------------------
+
+
+def resent():
+    (bill,) = CcbPdfParser().parse(RawMessage.from_bytes(RESENT.read_bytes()))
+    return bill
+
+
+def test_resent_snapshot(snapshot):
+    snapshot("ccb/ccb_visa_2026-11_resent", resent().model_dump(mode="json"))
+
+
+def test_resent_pdf_is_read_like_the_html_statement():
+    bill = resent()
+    assert (bill.parser_name, bill.status, bill.warnings) == ("ccb_pdf", "OK", [])
+    assert (bill.account_id, bill.cards) == ("CCB:0004", ["0004"])
+    assert (bill.period_start, bill.statement_date, bill.due_date) == (
+        date(2026, 10, 11), date(2026, 11, 10), date(2026, 12, 1)
+    )  # fmt: skip
+    (cny,) = bill.balances  # USD and EUR are all zero
+    assert (cny.new_charges, cny.payments_credits, cny.amount_due, cny.min_payment) == (
+        D("72929.49"), D("7.24"), D("72922.25"), D("18922.25")
+    )  # fmt: skip
+    assert len(bill.transactions) == 17  # every row, shaded or not
+    assert sum(t.amount for t in bill.transactions) == cny.amount_due
+    tuition = bill.transactions[-1]
+    assert (tuition.merchant, tuition.amount, tuition.orig_amount, tuition.orig_currency) == (
+        "UNSW RANDWICK", D("72204.65"), D("15364.00"), "AUD"
+    )  # fmt: skip
+    assert {t.card_last4 for t in bill.transactions} == {"0004"}  # Apple Pay folded in
+    assert sum(t.txn_type == TxnType.REBATE for t in bill.transactions) == 8
+
+
+def resent_lines(edit) -> list[str]:
+    msg = RawMessage.from_bytes(RESENT.read_bytes())
+    lines = pdf_text(next(a for a in msg.attachments if a.is_pdf).data).splitlines()
+    return edit(lines) or lines
+
+
+def walk(lines: list[str]):
+    msg = RawMessage.from_bytes(RESENT.read_bytes())
+    return _Statement(msg, pdf_rows("\n".join(lines)), CcbPdfParser()).build()
+
+
+def test_a_line_in_the_transactions_that_is_not_one_is_a_warning():
+    def add(lines):
+        at = next(i for i, x in enumerate(lines) if x.startswith("2026-10-10"))
+        lines[at:at] = ["0203", "某个没见过的说明行"]  # a page code is skipped, the rest is not
+
+    bill = walk(resent_lines(add))
+    assert bill.warnings == ["无法识别的明细行：某个没见过的说明行"]
+
+
+def test_a_pdf_without_the_statement_raises_template_changed(monkeypatch):
+    monkeypatch.setattr(
+        "autobill.parse.ccb.pdf_text", lambda data: "尊敬的客户：您申请的资料见附件"
+    )
+    with pytest.raises(TemplateChanged):
+        CcbPdfParser().parse(RawMessage.from_bytes(RESENT.read_bytes()))

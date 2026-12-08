@@ -58,8 +58,9 @@ def reset_fake():
     FakeSMTP.instances.clear()
 
 
-# The samples these tests are written around (2026-05 to 2026-09). ICBC's (two closed
-# accounts, 2025-03 to 2026-06) would add bills to the very months they look at.
+# The samples these tests are written around (2026-05 to 2026-09; the ccb folder also
+# holds November's statement sent again as a PDF, which just waits in these tests). ICBC's
+# (two closed accounts, 2025-03 to 2026-06) would add bills to the very months they look at.
 SAMPLES = [FIXTURES / name for name in ("abc", "abc_2025", "boc", "ccb")]
 
 
@@ -345,7 +346,8 @@ def test_a_month_waits_until_every_card_is_in(db):
     ]  # fmt: skip
     assert set(result.sent).isdisjoint(ids(conn, "2026-09"))
     waiting = conn.execute("SELECT COUNT(*) FROM bills WHERE reported_at IS NULL").fetchone()[0]
-    assert waiting == len(ids(conn, "2026-09")) and thread_ids(conn, "2026-09") == []
+    assert waiting == len(ids(conn, "2026-09")) + len(ids(conn, "2026-11"))
+    assert thread_ids(conn, "2026-09") == []
     again = send(conn, fx, date(2026, 9, 20))
     assert again.emails == 0 and len(sent_messages()) == 4  # still waiting, still nothing
 
@@ -446,7 +448,7 @@ def test_failed_send_keeps_bills_pending_and_records_nothing(db):
     assert "SMTPServerDisconnected" in result.failed[1]
     assert len(FakeSMTP.instances) == 1  # stopped after the first failure
     pending = conn.execute("SELECT COUNT(*) FROM bills WHERE reported_at IS NULL").fetchone()[0]
-    assert pending == 9  # every sample statement still waits, none was reported
+    assert pending == 10  # every sample statement still waits, none was reported
     assert conn.execute("SELECT COUNT(*) FROM cycle_threads").fetchone()[0] == 0
 
 

@@ -1,9 +1,11 @@
-"""China Construction Bank (CCB) HTML e-statement parser.
+"""China Construction Bank (CCB) statement parsers: the monthly HTML e-mail, and the PDF
+CCB sends again on request.
 
 Format spec: docs/banks/ccb.md. Sections are sub-tables nested in a container table, and
 some data rows (the payment information block) sit directly in container tables. So the
 parser flattens every table row in document order, skips rows that only hold nested
-tables, and locates the data by Chinese anchor text.
+tables, and locates the data by Chinese anchor text. The PDF holds the same statement;
+its text lines are turned into the same rows (pdf_rows), and one walker reads both.
 
 CCB transactions already use our sign convention (repayments negative), so amounts are
 taken as printed. Purchases, rebates and repayments are confirmed by samples; fees,
@@ -12,8 +14,12 @@ interest, cash advances and instalments are still inferred (docs/banks/ccb.md §
 
 from __future__ import annotations
 
+import io
 import re
+from collections.abc import Iterable, Iterator
 from decimal import Decimal
+
+import pdfplumber
 
 from autobill.fetch.message import RawMessage
 from autobill.model import ZERO, Bill, BillBalance, Transaction, TxnType
@@ -21,6 +27,7 @@ from autobill.parse.base import BaseParser, TemplateChanged, with_txn_ids
 from autobill.parse.util import (
     CurrencyError,
     FormatError,
+    normalize_ws,
     parse_amount,
     parse_currency,
     parse_date,
@@ -41,6 +48,19 @@ REBATE_RE = re.compile(r"返现|cashback|rebate", re.IGNORECASE)
 # Paid in from another bank's card, with the payer's name and card: "银联入账 张三 0009"
 PAID_IN_RE = re.compile(r"^银联入账\s+\S")
 
+# The PDF statement's lines (docs/banks/ccb.md §8), after normalize_ws.
+AMOUNT = r"-?[\d,]+\.\d{2}"
+PDF_SUMMARY_RE = re.compile(rf"(\S+) ({AMOUNT}) ({AMOUNT}) ({AMOUNT}) ({AMOUNT})")
+# "取现额度 CNY 30,000 人民币 72,922.25 18,922.25 -": the left column comes first
+PDF_PAYMENT_RE = re.compile(rf"(\S+) ({AMOUNT}) ({AMOUNT}) (\S+)$")
+PDF_DATES_RE = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{4}/\d{2}/\d{2}-\d{4}/\d{2}/\d{2})(?: (\S+))?")
+PDF_SECTION_RE = re.compile(rf"(\[.+?\].*?) (上期账单余额.*?) ({AMOUNT})")
+PDF_TXN_RE = re.compile(
+    rf"(\d{{4}}-\d{{2}}-\d{{2}}) (\d{{4}}-\d{{2}}-\d{{2}}) (?:(\d{{4}}(?:/\d{{4}})?) )?"
+    rf"(.+?) ([A-Z]{{3}}) ({AMOUNT}) ([A-Z]{{3}}) ({AMOUNT})"
+)
+PAGE_CODE_RE = re.compile(r"\d{4}")  # "0201" in a page's corner
+
 
 class CcbHtmlParser(BaseParser):
     bank = "CCB"
@@ -54,12 +74,74 @@ class CcbHtmlParser(BaseParser):
     def parse(self, msg: RawMessage) -> list[Bill]:
         if not msg.html:
             raise TemplateChanged("CCB: e-mail has no HTML body")
-        return [reconcile(_Statement(msg).build())]
+        return [reconcile(_Statement(msg, table_rows(msg.html), self).build())]
+
+
+class CcbPdfParser(BaseParser):
+    """The statement CCB sends again on request ("中国建设银行信用卡账单（补）"): the same
+    statement as a PDF attachment, with a one-line note as the body (docs/banks/ccb.md §8)."""
+
+    bank = "CCB"
+    name = "ccb_pdf"
+    version = 1
+
+    def matches(self, msg: RawMessage) -> bool:
+        from_bank = msg.from_addr == SENDER or "中国建设银行信用卡" in msg.subject
+        return from_bank and any(a.is_pdf for a in msg.attachments)
+
+    def parse(self, msg: RawMessage) -> list[Bill]:
+        pdfs = [a for a in msg.attachments if a.is_pdf]
+        if len(pdfs) != 1:
+            raise TemplateChanged(f"CCB: expected one PDF attachment, found {len(pdfs)}")
+        text = pdf_text(pdfs[0].data)
+        if not all(marker in text for marker in BODY_MARKERS):
+            raise TemplateChanged("CCB: the PDF has no 龙卡信用卡对账单 / 【交易明细】")
+        return [reconcile(_Statement(msg, pdf_rows(text), self).build())]
+
+
+def pdf_text(data: bytes) -> str:
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        return "\n".join(page.extract_text() or "" for page in pdf.pages)
+
+
+def pdf_rows(text: str) -> Iterator[list[str]]:
+    """The PDF's lines as the rows of the HTML statement, for _Statement to walk.
+
+    Before 【交易明细】 the page also holds notices and a second column, so only the lines
+    the walker needs are passed on. From there on every line is, so a line that is not a
+    transaction becomes a warning and is never dropped unseen. pdfplumber's tables are no
+    use here: they miss every other (unshaded) transaction row.
+    """
+    in_txn = False
+    for line in (normalize_ws(raw) for raw in text.splitlines()):
+        if not line:
+            continue
+        if line.startswith("【交易明细】"):
+            in_txn = True
+            yield [line]
+        elif in_txn:
+            if m := PDF_TXN_RE.fullmatch(line):
+                yield [g or "" for g in m.groups()]
+            elif m := PDF_SECTION_RE.fullmatch(line):
+                yield list(m.groups())
+            elif not PAGE_CODE_RE.fullmatch(line):
+                yield [line]
+        elif line.startswith("账户币种") and "上期全部应还款额" in line:
+            yield [line]
+        elif "账户币种" in line and "最低还款额" in line:
+            yield [line[line.index("账户币种") :]]
+        elif m := PDF_DATES_RE.fullmatch(line):
+            yield ["本期账单日", m[1]]
+            yield ["账单周期", m[2], "本期到期还款日", m[3] or ""]
+        elif (m := PDF_SUMMARY_RE.fullmatch(line)) or (m := PDF_PAYMENT_RE.search(line)):
+            yield list(m.groups())
 
 
 class _Statement:
-    def __init__(self, msg: RawMessage) -> None:
+    def __init__(self, msg: RawMessage, rows: Iterable[list[str]], parser: BaseParser) -> None:
         self.msg = msg
+        self.rows = rows
+        self.parser = parser
         self.warnings: list[str] = []
         self.summary_header_seen = False
         self.summary_rows: list[list[str]] = []
@@ -111,15 +193,15 @@ class _Statement:
             warnings=self.warnings,
             source_message_id=self.msg.message_id,
             source_sha256=self.msg.sha256,
-            parser_name=CcbHtmlParser.name,
-            parser_version=CcbHtmlParser.version,
+            parser_name=self.parser.name,
+            parser_version=self.parser.version,
         )
 
     # --- walking the document ---------------------------------------------
 
     def _walk(self) -> None:
         mode: str | None = None  # "summary" / "payment" / "txn"
-        for cells in table_rows(self.msg.html):
+        for cells in self.rows:
             first = next(c for c in cells if c)
             if first.startswith("账户币种") and any("上期全部应还款额" in c for c in cells):
                 self.summary_header_seen, mode = True, "summary"
