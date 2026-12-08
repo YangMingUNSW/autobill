@@ -104,7 +104,8 @@ class _Row:
 class AbcHtmlParser(BaseParser):
     bank = "ABC"
     name = "abc_html"
-    version = 3  # 2: the template until June 2025 as well; 3: UnionPay's cashback
+    version = 4  # 2: the template until June 2025 as well; 3: UnionPay's cashback;
+    # 4: 财政补贴息, interest paid back
 
     def matches(self, msg: RawMessage) -> bool:
         from_bank = msg.from_addr.endswith("@" + SENDER_DOMAIN) or SUBJECT in msg.subject
@@ -367,6 +368,11 @@ class _Statement:
         if group == "消费":
             return TxnType.PURCHASE, None, None
         if group == "分期" and "分期利息" in text:
+            return TxnType.INTEREST, None, installment
+        if group == "分期" and "贴息" in text:
+            # "财政补贴息": the state's subsidy on instalment interest paid back in one go, a
+            # credit that takes interest off. Each period's own subsidy is already taken off
+            # its 分期利息 row ("分期利息(已财政贴息10.20)"), docs/banks/abc.md §6.
             return TxnType.INTEREST, None, installment
         if group == "分期" and "分期本金" in text:
             return TxnType.INSTALLMENT, None, installment

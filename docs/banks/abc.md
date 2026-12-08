@@ -1,6 +1,6 @@
 # 中国农业银行（ABC）金穗信用卡电子对账单
 
-依据：新模板 3 封真实样本，都是 2026-09 的账单，分别是 MC、VISA、银联卡（`tests/fixtures/abc/abc_{mc,visa,unionpay}_2026-09.eml`）；2025 年 6 月以前的旧模板 1 封（`tests/fixtures/abc_2025/abc_mc_2025-06.eml`，另用 13 封真实旧账单实测，见 §11）。解析器为 `abc_html` v3（v2 起两种模板都认，v3 起银联的返现记为返现）。
+依据：新模板 3 封真实样本，都是 2026-09 的账单，分别是 MC、VISA、银联卡（`tests/fixtures/abc/abc_{mc,visa,unionpay}_2026-09.eml`）；2025 年 6 月以前的旧模板 1 封（`tests/fixtures/abc_2025/abc_mc_2025-06.eml`，另用 13 封真实旧账单实测，见 §11）。解析器为 `abc_html` v4（v2 起两种模板都认，v3 起银联的返现记为返现，v4 起分期的财政贴息冲减利息）。
 
 ## 1. 识别
 - **发件人**：`e-statement@creditcard.abchina.com.cn`
@@ -91,6 +91,7 @@
 | 消费 | `境外消费`、`网上消费`、其他 | `PURCHASE` |
 | 分期 | `本期分期本金` | `INSTALLMENT`，`installment="3/36"` |
 | 分期 | `分期利息` | `INTEREST`，`installment="3/36"` |
+| 分期 | `财政补贴息`（贷方，负数） | `INTEREST`（v4 起）：国家对分期利息的财政贴息，一次补回前几期的，冲减利息。每期自己的贴息银行已经扣在利息行里（`分期利息(已财政贴息10.20)`），所以不用再算。以前不认识，记成调整，账单对不上 |
 | 其他 | `返现` | `REBATE` |
 | 其他 | 不认识的描述 | `ADJUSTMENT`，并标 `WARN` 等待补规则 |
 
