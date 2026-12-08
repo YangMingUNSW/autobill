@@ -5,6 +5,8 @@ Once AutoBill runs unattended on a server, nobody reads its output. So these are
   * an e-mail AutoBill does not read: from a known bank in a format not read yet
     (a bank's PDF statement), or from anyone else (a new bank, or a notice);
   * a statement that failed to parse (the bank probably changed its template);
+  * a statement read, but with something that does not add up (WARN: a row of a kind
+    not known yet, a total that does not match; docs/data-model.md#对账);
   * a card number never seen before (a new card - or a replaced one needing an alias);
   * the mailbox login failing (e.g. the app-specific password was revoked);
   * AI classification failing (e.g. a wrong key or no balance left).
@@ -24,13 +26,14 @@ from email.utils import formatdate, make_msgid
 from html import escape
 
 from autobill.fetch.mime import REPORT_HEADER  # alerts are ours too: never parsed as statements
+from autobill.model import Bill
 from autobill.report.style import BANK_NAMES, card_label
 from autobill.store.db import now
 
 
 @dataclass(frozen=True)
 class Alert:
-    kind: str  # unrecognized / failed / new_card / mailbox / ai
+    kind: str  # unrecognized / failed / warn / new_card / mailbox / ai
     key: str  # what makes it the same problem (Message-ID, account id, ...)
     title: str
     body: str
@@ -72,6 +75,21 @@ def failed(message_id: str, subject: str, bank: str | None, error: str | None) -
         f"账单解析失败（{bank or '未知银行'}）",
         f"主题：{subject or '（无主题）'}\n原因：{error or '未知'}\n\n"
         "银行可能改了账单格式。程序修好、更新后，下一次运行会自动重读（原件一直保存着）。",
+    )
+
+
+def warned(bill: Bill) -> Alert:
+    """A statement read, but WARN: what does not add up, once per statement."""
+    day = bill.statement_date
+    reasons = "\n".join(f"· {w}" for w in bill.warnings) or "· （没有写明原因）"
+    return Alert(
+        "warn",
+        f"{bill.account_id}:{day.isoformat()}",
+        f"{card_label(bill.account_id)} {day.year}年{day.month}月{day.day}日的账单有地方对不上",
+        f"{reasons}\n\n"
+        "账单已经读进来，报表照常发，但上面这几处可能让某一类的金额不准。\n"
+        "“未知的交易类型”“无法识别的明细行”：缺了这种交易的读法，补上、更新程序后会自动重读。\n"
+        "“对账”不符：可以对照银行原件看一下；银行自己的汇总和明细有时就差几分钱。",
     )
 
 
@@ -193,6 +211,7 @@ def from_outcomes(outcomes, known_accounts: set[str]) -> list[Alert]:
             found.append(unrecognized(o.message_id, o.subject, o.from_addr, o.bank, o.error))
         elif o.status == "FAILED":
             found.append(failed(o.message_id, o.subject, o.bank, o.error))
+        found += [warned(bill) for bill in o.bills if bill.status == "WARN"]
         # On the very first import every card is new: that is not news.
         if known_accounts:
             for bill in o.bills:

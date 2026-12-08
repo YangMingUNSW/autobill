@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS folder_cursors (
     4: """
 CREATE TABLE IF NOT EXISTS alerts (
     id         INTEGER PRIMARY KEY,
-    kind       TEXT NOT NULL,             -- unrecognized / failed / new_card / mailbox
+    kind       TEXT NOT NULL,             -- unrecognized / failed / warn / new_card / ...
     key        TEXT NOT NULL,             -- Message-ID, account id, ...: the same problem
     title      TEXT NOT NULL,
     body       TEXT NOT NULL,

@@ -17,6 +17,7 @@ from autobill.notify import alerts
 from autobill.parse.abc import AbcHtmlParser
 from autobill.parse.registry import carrier as carrier_of
 from autobill.parse.registry import sender_bank
+from autobill.pipeline import Outcome
 from autobill.store.db import connect
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -241,3 +242,45 @@ def test_a_statement_missed_before_is_read_and_reported_after_a_parser_update(en
     assert "重新解析了 1 封：OK 1" in result.output, result.output
     assert len(sent("月账单")) == 1  # read for the first time: reported as new
     assert len(sent()) == 1  # and no second alert
+
+
+def warn_every_statement(monkeypatch):
+    """The ABC parser reads as before, but every statement comes out WARN."""
+    original = AbcHtmlParser.parse
+    reason = "对账：CNY 第 2 步贷方不符：明细合计 7417.04，汇总块 7457.84，差 -40.80"
+
+    def parse(self, msg):
+        return [
+            b.model_copy(update={"status": "WARN", "warnings": [reason]})
+            for b in original(self, msg)
+        ]
+
+    monkeypatch.setattr(AbcHtmlParser, "parse", parse)
+
+
+def test_a_statement_that_does_not_add_up_is_alerted_once(env, monkeypatch):
+    warn_every_statement(monkeypatch)
+    mailbox_with(monkeypatch, {1: to_alias(ABC[0].read_bytes())})
+    result = runner.invoke(app, ["run"])
+    assert "WARN" in result.output, result.output
+    (alert,) = sent()
+    subject = str(alert["Subject"])
+    assert "农业银行 0001 " in subject and "的账单有地方对不上" in subject
+    text = alert.get_body(("plain",)).get_content()
+    assert "第 2 步贷方不符" in text and "补上、更新程序后会自动重读" in text
+
+    older_abc_parser_read_everything(connect(env / "autobill.db"))
+    result = runner.invoke(app, ["run"])  # read again after an update: still WARN
+    assert "重新解析了 1 封：WARN 1" in result.output, result.output
+    assert len(sent()) == 1  # the same statement is not alerted twice
+
+
+@pytest.mark.parametrize(
+    ("status", "alerted"),
+    [("OK", False), ("UNVERIFIED", False), ("WARN", True)],  # docs/data-model.md#对账
+)
+def test_only_a_statement_that_does_not_add_up_is_alerted(status, alerted):
+    (bill,) = AbcHtmlParser().parse(RawMessage.from_bytes(ABC[0].read_bytes()))
+    bill = bill.model_copy(update={"status": status})
+    found = alerts.from_outcomes([Outcome("t", status, "ABC", [bill])], {bill.account_id})
+    assert [a.kind for a in found] == (["warn"] if alerted else [])
