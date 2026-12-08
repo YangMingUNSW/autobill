@@ -94,7 +94,7 @@ def test_unrecognized_mail_is_alerted_once(env, monkeypatch):
 
 
 def with_pdf(subject: str, sender: str, message_id: str, pdf: bytes) -> bytes:
-    """A bank's statement as a PDF attachment, labelled text/plain as CCB labels it."""
+    """A bank's statement as a PDF attachment, labelled text/plain (as CCB once did)."""
     msg = email.message_from_bytes(
         mail(subject, sender, "<p>附件是您申请的电子版信用卡账单</p>", message_id),
         policy=email.policy.default,
@@ -104,16 +104,15 @@ def with_pdf(subject: str, sender: str, message_id: str, pdf: bytes) -> bytes:
 
 
 def test_a_known_bank_in_a_format_not_read_yet_is_named(env, monkeypatch):
-    resent = with_pdf(
-        "中国建设银行信用卡账单（补）", "service@vip.ccb.com", "<r1@x>", b"%PDF-1.6 x"
-    )
-    mailbox_with(monkeypatch, {1: resent})
+    # ICBC sends HTML statements only: a PDF from ICBC is a format with no parser yet.
+    as_pdf = with_pdf("中国工商银行客户对账单", "webmaster@icbc.com.cn", "<r1@x>", b"%PDF-1.6 x")
+    mailbox_with(monkeypatch, {1: as_pdf})
     result = runner.invoke(app, ["run"])
-    assert "UNRECOGNIZED" in result.output and "CCB PDF 附件" in result.output
+    assert "UNRECOGNIZED" in result.output and "ICBC PDF 附件" in result.output
     (alert,) = sent()
-    assert "收到建设银行的账单（PDF 附件），还不会读" in str(alert["Subject"])
+    assert "收到工商银行的账单（PDF 附件），还不会读" in str(alert["Subject"])
     text = alert.get_body(("plain",)).get_content()
-    assert "认出是建设银行发来的" in text and "可能是新银行" not in text
+    assert "认出是工商银行发来的" in text and "可能是新银行" not in text
 
 
 @pytest.mark.parametrize(
