@@ -166,7 +166,7 @@ def test_empty_word_keyword_is_ignored():
 
 def test_new_rules_cover_most_sample_purchases(sample_db):
     """The trade words must keep most real purchases out of 未分类 (86 of 181 before;
-    186 since the sample of the ABC template until June 2025)."""
+    186 since the sample of the ABC template until June 2025, 195 since CCB's resent PDF)."""
     # ICBC's samples are left out: 21 of their 48 purchases are shops the rules do not know
     # yet (on the server the AI categorises them), which says nothing about these words.
     fixtures = Path(__file__).parent / "fixtures"
@@ -176,4 +176,5 @@ def test_new_rules_cover_most_sample_purchases(sample_db):
         "SELECT description_raw, merchant FROM transactions WHERE txn_type = 'purchase'"
     ).fetchall()
     left = [r for r in rows if rules.categorize(r[0], TxnType.PURCHASE, r[1]) == UNCATEGORISED]
-    assert len(rows) == 186 and len(left) <= 30  # 37 before the 2026-09-20 rules
+    # 37 left before the 2026-09-20 rules; CCB's resent PDF adds three small shops
+    assert len(rows) == 195 and len(left) <= 33
