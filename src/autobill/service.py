@@ -69,7 +69,7 @@ def import_mails(conn: sqlite3.Connection, mails: Iterable[RawMail], say: Say = 
             counts[outcome.status] = counts.get(outcome.status, 0) + 1
             name = source.rsplit("/", 1)[-1]
             accounts = ", ".join(b.account_id for b in outcome.bills)
-            detail = accounts or outcome.error or ""
+            detail = accounts or " ".join(x for x in (outcome.bank, outcome.error) if x)
             say(f"{outcome.status:<12} {name}  {detail}")
     if counts:
         summary = "，".join(f"{status} {n}" for status, n in sorted(counts.items()))

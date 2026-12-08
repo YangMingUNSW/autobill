@@ -16,7 +16,7 @@ from autobill.fetch.message import RawMessage
 from autobill.fetch.source import RawMail
 from autobill.model import Bill
 from autobill.parse.base import TemplateChanged
-from autobill.parse.registry import PARSERS, find_parser
+from autobill.parse.registry import PARSERS, carrier, find_parser, sender_bank
 from autobill.store.db import now, save_bill
 
 
@@ -24,9 +24,9 @@ from autobill.store.db import now, save_bill
 class Outcome:
     source: str
     status: str  # OK / WARN / UNVERIFIED / FAILED / UNRECOGNIZED / SKIPPED
-    bank: str | None = None
+    bank: str | None = None  # UNRECOGNIZED: the bank it came from, if a known one
     bills: list[Bill] = field(default_factory=list)
-    error: str | None = None
+    error: str | None = None  # UNRECOGNIZED: where the statement would be (carrier)
     message_id: str = ""
     subject: str = ""
     from_addr: str = ""
@@ -82,7 +82,7 @@ def process(
         conn.execute("DELETE FROM emails WHERE id = ?", (known["id"],))
 
     save_raw(data_dir, msg)
-    parser, bills, status, error = _parse(msg, aliases)
+    bank, bills, status, error = _parse(msg, aliases)
 
     conn.execute("BEGIN")
     try:
@@ -97,7 +97,7 @@ def process(
                 msg.subject,
                 msg.from_addr,
                 msg.sent_at.isoformat() if msg.sent_at else None,
-                parser.bank if parser else None,
+                bank,
                 status,
                 error,
                 now(),
@@ -110,23 +110,24 @@ def process(
     except BaseException:
         conn.execute("ROLLBACK")
         raise
-    bank = parser.bank if parser else None
     return Outcome(
         mail.source, status, bank, bills, error, msg.message_id, msg.subject, msg.from_addr
     )
 
 
 def _parse(msg: RawMessage, aliases: dict[str, str] | None):
-    """(parser, bills, status, error) for one message; never a silent empty result."""
+    """(bank, bills, status, error) for one message; never a silent empty result.
+    Not recognised: the bank it came from, if a known one, and where its statement
+    would be, so the alert says which bank sent a format that is not read yet."""
     parser = find_parser(msg)
     if parser is None:
-        return None, [], "UNRECOGNIZED", None
+        return sender_bank(msg), [], "UNRECOGNIZED", carrier(msg)
     try:
         bills = parser.parse(msg)
         if not bills:  # parsers must raise instead; never accept a silent empty result
             raise TemplateChanged(f"{parser.name} returned no bills")
         bills = [apply_aliases(b, aliases or {}) for b in bills]
-        return parser, bills, _worst([b.status for b in bills]), None
+        return parser.bank, bills, _worst([b.status for b in bills]), None
     except Exception as exc:  # noqa: BLE001 - see below
         # Not only TemplateChanged and FormatError: a damaged or encrypted PDF, a value the
         # model rejects or a parser bug is just as deterministic, since parsing works on
@@ -134,7 +135,7 @@ def _parse(msg: RawMessage, aliases: dict[str, str] | None):
         # stop the whole run at this e-mail, again and again, with every later one stuck
         # behind it and no alert. FAILED records the reason, sends an alert and lets
         # the rest go on.
-        return parser, [], "FAILED", f"{type(exc).__name__}: {exc}"
+        return parser.bank, [], "FAILED", f"{type(exc).__name__}: {exc}"
 
 
 def reparse(
@@ -151,7 +152,7 @@ def reparse(
             row["source"], "SKIPPED", error="原始邮件文件不在了", message_id=row["message_id"]
         )
     msg = RawMessage.from_bytes(raw.read_bytes())
-    parser, bills, status, error = _parse(msg, aliases)
+    bank, bills, status, error = _parse(msg, aliases)
     conn.execute("BEGIN")
     try:
         # Carry reported_at over to a bill that moved to another account (an alias).
@@ -173,13 +174,12 @@ def reparse(
         )
         conn.execute(
             "UPDATE emails SET status = ?, error = ?, bank = ?, processed_at = ? WHERE id = ?",
-            (status, error, parser.bank if parser else None, now(), email_id),
+            (status, error, bank, now(), email_id),
         )
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")
         raise
-    bank = parser.bank if parser else None
     return Outcome(
         row["source"], status, bank, bills, error, msg.message_id, msg.subject, msg.from_addr
     )

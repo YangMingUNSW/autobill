@@ -40,7 +40,7 @@ class BaseParser(ABC):
 
 ### 终态
 每封邮件都必须落到一个终态：`OK / WARN / UNVERIFIED / FAILED / UNRECOGNIZED / IGNORED`，不存在"没有结果"。
-- `UNRECOGNIZED`：邮件看起来像账单（主题里有"账单/对账单"），但没有解析器认领。会告警，提示要补解析器。
+- `UNRECOGNIZED`：没有解析器认领。发件人是已知银行的域名时，记下是哪家银行、账单在哪（PDF 附件、HTML 正文……），提醒里写明缺的是哪家银行哪种格式；不是已知银行时提醒可能是新银行（[notify.md](notify.md#提醒邮件)）。
 
 ### 找不到就报错
 - 找不到区块标题或表头时抛 `TemplateChanged`。

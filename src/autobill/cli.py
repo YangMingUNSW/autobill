@@ -342,7 +342,8 @@ def reparse_command(
         counts[outcome.status] = counts.get(outcome.status, 0) + 1
         accounts = ", ".join(f"{b.account_id} {b.statement_date}" for b in outcome.bills)
         name = outcome.source.rsplit("/", 1)[-1]
-        typer.echo(f"{outcome.status:<12} {name}  {accounts or outcome.error or ''}")
+        detail = accounts or " ".join(x for x in (outcome.bank, outcome.error) if x)
+        typer.echo(f"{outcome.status:<12} {name}  {detail}")
     record_parsers(conn)
     summary = "，".join(f"{status} {n}" for status, n in sorted(counts.items()))
     typer.echo("")
