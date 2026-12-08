@@ -12,6 +12,7 @@
 | ICBC | 中国工商银行 | `webmaster@icbc.com.cn` | 中国工商银行客户对账单(ICBC Peony Card Bank Statement) | "信 用 卡 对 账 单""本 期 交 易 汇 总""交 易 明 细"（字间有空格，比较前去掉空白） | `multipart/mixed` → `text/html`（**GBK**，quoted-printable，内嵌 3 张图片） | 2026-03 起 ✅ `d=icbc.com.cn`，`h=Date:From:To`；之前 ❌ 无签名 | ✅ 会发（还清后余额为 0 照发）；没有任何交易的月份不发（推断） | `icbc_html` v1 |
 
 说明：
+- 一个解析器是"一家银行 + 一种格式"。哪个都不认领时，按发件人域名（`SENDER_DOMAINS`）记下是哪家银行，提醒里写明缺哪种格式。加一家银行时把它的域名也登记进去。
 - 识别时发件人、主题、正文特征三者都要看。原因见 [fetcher.md](../fetcher.md#银行识别)：转发后发件人和主题都可能变。
 - **DKIM 这一列决定来源校验策略**（以后再做），见 [fetcher.md](../fetcher.md#来源校验)。建行没有签名，只能靠发件人、正文特征和中心邮箱地址保密来防伪造。这是已知的残余风险。
 - "零欠款时是否仍发账单"决定缺账单心跳会不会误报，见 [parsing.md](../parsing.md#缺账单心跳)。

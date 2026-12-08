@@ -2,7 +2,8 @@
 
 Once AutoBill runs unattended on a server, nobody reads its output. So these are e-mailed:
 
-  * an e-mail AutoBill does not recognise (a new bank, or a bank's own notice);
+  * an e-mail AutoBill does not read: from a known bank in a format not read yet
+    (a bank's PDF statement), or from anyone else (a new bank, or a notice);
   * a statement that failed to parse (the bank probably changed its template);
   * a card number never seen before (a new card - or a replaced one needing an alias);
   * the mailbox login failing (e.g. the app-specific password was revoked);
@@ -23,7 +24,7 @@ from email.utils import formatdate, make_msgid
 from html import escape
 
 from autobill.fetch.mime import REPORT_HEADER  # alerts are ours too: never parsed as statements
-from autobill.report.style import card_label
+from autobill.report.style import BANK_NAMES, card_label
 from autobill.store.db import now
 
 
@@ -35,15 +36,32 @@ class Alert:
     body: str
 
 
-def unrecognized(message_id: str, subject: str, from_addr: str) -> Alert:
+def unrecognized(
+    message_id: str, subject: str, from_addr: str, bank: str | None, carrier: str | None
+) -> Alert:
+    """An e-mail no parser reads. From a known bank (registry.SENDER_DOMAINS) it says which
+    format is missing; from anyone else it may be a new bank."""
+    head = (
+        f"主题：{subject or '（无主题）'}\n发件人：{from_addr or '（未知）'}\n"
+        f"内容：{carrier or '未知'}\n\n"
+    )
+    if bank:
+        name = BANK_NAMES.get(bank, bank)
+        return Alert(
+            "unrecognized",
+            message_id,
+            f"收到{name}的账单（{carrier}），还不会读",
+            head + f"认出是{name}发来的，但它的{carrier}现在还没有读法。如果这封是账单，"
+            "就是缺了这种格式：补上读法、更新程序后，下一次运行会自动重读（原件一直保存着）。\n"
+            f"如果是{name}的通知或广告，可以忽略。",
+        )
     return Alert(
         "unrecognized",
         message_id,
-        "收到一封不认识的邮件",
-        f"主题：{subject or '（无主题）'}\n发件人：{from_addr or '（未知）'}\n\n"
-        "如果是新银行的账单：把这封邮件发给开发者加上这家银行的解析，"
-        "之后运行 autobill run --rescan 就会补上（原件一直在 iCloud 里）。\n"
-        "如果是银行的验证码、通知或广告，可以忽略。",
+        "收到一封不认识的邮件，可能是新银行",
+        head + f"发件人不是已知的几家银行（{'、'.join(BANK_NAMES.values())}）。"
+        "如果是新银行的账单：加上这家银行的读法、更新程序后，下一次运行会自动重读"
+        "（原件一直保存着）。\n如果是验证码、通知或广告，可以忽略。",
     )
 
 
@@ -53,7 +71,7 @@ def failed(message_id: str, subject: str, bank: str | None, error: str | None) -
         message_id,
         f"账单解析失败（{bank or '未知银行'}）",
         f"主题：{subject or '（无主题）'}\n原因：{error or '未知'}\n\n"
-        "银行可能改了账单格式。原件保留在 iCloud 里，程序修好后运行 autobill run --rescan 会补上。",
+        "银行可能改了账单格式。程序修好、更新后，下一次运行会自动重读（原件一直保存着）。",
     )
 
 
@@ -172,7 +190,7 @@ def from_outcomes(outcomes, known_accounts: set[str]) -> list[Alert]:
     found: list[Alert] = []
     for o in outcomes:
         if o.status == "UNRECOGNIZED":
-            found.append(unrecognized(o.message_id, o.subject, o.from_addr))
+            found.append(unrecognized(o.message_id, o.subject, o.from_addr, o.bank, o.error))
         elif o.status == "FAILED":
             found.append(failed(o.message_id, o.subject, o.bank, o.error))
         # On the very first import every card is new: that is not news.

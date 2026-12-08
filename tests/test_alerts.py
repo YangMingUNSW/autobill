@@ -11,9 +11,12 @@ from typer.testing import CliRunner
 
 from autobill import fx as fx_module
 from autobill.cli import app
+from autobill.fetch.message import RawMessage
 from autobill.fetch.mime import is_own_report
 from autobill.notify import alerts
 from autobill.parse.abc import AbcHtmlParser
+from autobill.parse.registry import carrier as carrier_of
+from autobill.parse.registry import sender_bank
 from autobill.store.db import connect
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -88,6 +91,50 @@ def test_unrecognized_mail_is_alerted_once(env, monkeypatch):
     folders["AutoBill"][1][2] = mail("again", "x@y.example", "<p>x</p>", "<n2@x>")
     runner.invoke(app, ["run"])
     assert len(sent()) == 2  # a different mail is a new alert
+
+
+def with_pdf(subject: str, sender: str, message_id: str, pdf: bytes) -> bytes:
+    """A bank's statement as a PDF attachment, labelled text/plain as CCB labels it."""
+    msg = email.message_from_bytes(
+        mail(subject, sender, "<p>附件是您申请的电子版信用卡账单</p>", message_id),
+        policy=email.policy.default,
+    )
+    msg.add_attachment(pdf, maintype="text", subtype="plain", filename="20261110.pdf")
+    return msg.as_bytes()
+
+
+def test_a_known_bank_in_a_format_not_read_yet_is_named(env, monkeypatch):
+    resent = with_pdf(
+        "中国建设银行信用卡账单（补）", "service@vip.ccb.com", "<r1@x>", b"%PDF-1.6 x"
+    )
+    mailbox_with(monkeypatch, {1: resent})
+    result = runner.invoke(app, ["run"])
+    assert "UNRECOGNIZED" in result.output and "CCB PDF 附件" in result.output
+    (alert,) = sent()
+    assert "收到建设银行的账单（PDF 附件），还不会读" in str(alert["Subject"])
+    text = alert.get_body(("plain",)).get_content()
+    assert "认出是建设银行发来的" in text and "可能是新银行" not in text
+
+
+@pytest.mark.parametrize(
+    ("sender", "attachment", "body", "bank", "carrier"),
+    [
+        ("service@vip.ccb.com", b"%PDF-1.6 x", "<p>x</p>", "CCB", "PDF 附件"),
+        ("a@creditcard.abchina.com.cn", b"%PDF-1.4 /Encrypt 5 0 R", "", "ABC", "加密的 PDF 附件"),
+        ("webmaster@icbc.com.cn", None, "<p>新版账单</p>", "ICBC", "HTML 正文"),
+        ("x@notccb.com", None, "<p>x</p>", None, "HTML 正文"),  # a domain only ending like one
+        ("bills@newbank.example", None, "", None, "空邮件"),
+    ],
+)
+def test_the_sender_bank_and_where_the_statement_is(sender, attachment, body, bank, carrier):
+    msg = EmailMessage()
+    msg["From"], msg["Subject"] = sender, "账单"
+    if body:
+        msg.set_content(body, subtype="html")
+    if attachment:
+        msg.add_attachment(attachment, maintype="application", subtype="pdf", filename="s.pdf")
+    raw = RawMessage.from_bytes(msg.as_bytes())
+    assert (sender_bank(raw), carrier_of(raw)) == (bank, carrier)
 
 
 def test_failed_statement_is_alerted(env, monkeypatch):
@@ -187,7 +234,8 @@ def test_a_statement_missed_before_is_read_and_reported_after_a_parser_update(en
         m.setattr(AbcHtmlParser, "matches", lambda self, msg: False)
         runner.invoke(app, ["run"])
     (alert,) = sent()
-    assert "不认识" in str(alert["Subject"]) and sent("月账单") == []
+    assert "收到农业银行的账单（HTML 正文），还不会读" in str(alert["Subject"])
+    assert sent("月账单") == []
     conn = connect(env / "autobill.db")
     older_abc_parser_read_everything(conn)
     result = runner.invoke(app, ["run"])
