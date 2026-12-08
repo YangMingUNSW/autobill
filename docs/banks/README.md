@@ -6,7 +6,7 @@
 
 | 代码 | 银行 | 发件人 | 主题 | 正文 / 附件特征 | 格式 | DKIM | 零欠款时是否仍发账单 | 解析器 |
 |---|---|---|---|---|---|---|---|---|
-| ABC | 中国农业银行 | `e-statement@creditcard.abchina.com.cn` | 中国农业银行金穗信用卡电子对账单 | "您的信用卡账户信息""账务说明""交易明细"；2025 年 6 月以前的旧模板是"您的信用卡账户信息""【账务明细】""【交易明细】"（[abc.md §11](abc.md#11-旧模板2025-年-6-月以前)） | 单一 `text/html`（UTF-8，base64） | ✅ `d=creditcard.abchina.com.cn`，`h=Date:From:To`，relaxed | 未知 | `abc_html` v3 |
+| ABC | 中国农业银行 | `e-statement@creditcard.abchina.com.cn` | 中国农业银行金穗信用卡电子对账单 | "您的信用卡账户信息""账务说明""交易明细"；2025 年 6 月以前的旧模板是"您的信用卡账户信息""【账务明细】""【交易明细】"（[abc.md §11](abc.md#11-旧模板2025-年-6-月以前)） | 单一 `text/html`（UTF-8，base64） | ✅ `d=creditcard.abchina.com.cn`，`h=Date:From:To`，relaxed | 未知 | `abc_html` v4 |
 | CCB | 中国建设银行 | `service@vip.ccb.com` | 中国建设银行信用卡电子账单 | "龙卡信用卡对账单""【交易明细】" | `multipart/mixed` → `text/html`（UTF-8，base64） | ❌ **无签名**（`dkim=none`） | 未知 | `ccb_html` v2；申请补发的账单是 PDF 附件，主题`中国建设银行信用卡账单（补）`，由 `ccb_pdf` v1 读（[ccb.md §8](ccb.md#8-补发的-pdf-账单)） |
 | BOC | 中国银行 | `boczhangdan@bankofchina.com` | 中国银行信用卡电子账单 | HTML 注释 `账单合并为pdf模板`；PDF 附件 `中国银行信用卡电子合并账单YYYY年MM月账单.PDF` | `multipart/mixed` → HTML 通知 + `application/octet-stream` PDF | ✅ `d=bankofchina.com`，**simple/simple**（对任何改动都敏感） | ✅ 会发（实测：零欠款，到期还款日为空） | `boc_pdf` v2 |
 | ICBC | 中国工商银行 | `webmaster@icbc.com.cn` | 中国工商银行客户对账单(ICBC Peony Card Bank Statement) | "信 用 卡 对 账 单""本 期 交 易 汇 总""交 易 明 细"（字间有空格，比较前去掉空白） | `multipart/mixed` → `text/html`（**GBK**，quoted-printable，内嵌 3 张图片） | 2026-03 起 ✅ `d=icbc.com.cn`，`h=Date:From:To`；之前 ❌ 无签名 | ✅ 会发（还清后余额为 0 照发）；没有任何交易的月份不发（推断） | `icbc_html` v1 |
