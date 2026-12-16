@@ -300,7 +300,7 @@ def build_view(bill: Bill, fx: FxRates, rules: Rules, now: datetime | None = Non
             continue
         spend_cny += value
         if t.txn_type in SPENDING_TYPES:
-            name = rules.categorize(t.description_raw, t.txn_type, t.merchant)
+            name = rules.categorize(t.description_raw, t.txn_type, t.merchant, t.merchant_location)
             categories[name] = categories.get(name, ZERO) + value
             daily[t.trans_date] = daily.get(t.trans_date, ZERO) + value
             merchant = t.merchant or t.description_raw
@@ -327,8 +327,8 @@ def build_view(bill: Bill, fx: FxRates, rules: Rules, now: datetime | None = Non
     card_name = f"{BANK_NAMES.get(bill.bank, bill.bank)} {bill.account_id.partition(':')[2]}"
     groups: dict[date, list[TxnLine]] = {}
     for t in sorted(bill.transactions, key=lambda t: (t.trans_date, t.line_no)):
-        category = rules.categorize(t.description_raw, t.txn_type, t.merchant)
-        by_ai = rules.by_ai(t.description_raw, t.txn_type, t.merchant)
+        category = rules.categorize(t.description_raw, t.txn_type, t.merchant, t.merchant_location)
+        by_ai = rules.by_ai(t.description_raw, t.txn_type, t.merchant, t.merchant_location)
         line = txn_line(
             t, category, show_card, show_currency, by_ai, card_name, cny(t.amount, t.currency)
         )

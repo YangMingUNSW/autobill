@@ -31,6 +31,7 @@ def year_plain_text(report: YearReport) -> str:
     out = [
         report.title,
         report.span,
+        report.coverage,
         "",
         f"{total}（{report.change}）" if report.change else total,
         f"月均 {report.average} · {report.purchases} 笔消费",
@@ -70,9 +71,10 @@ def build_year_email(
     to_addr: str,
     *,
     rules: Rules | None = None,
+    portfolio=(),
 ) -> tuple[EmailMessage, YearReport]:
     """The year's review as an e-mail of its own: no attachment, no thread."""
-    report = build_year_report(conn, year, fx, rules or load_rules(conn))
+    report = build_year_report(conn, year, fx, rules or load_rules(conn), portfolio=portfolio)
     msg = EmailMessage()
     msg["Subject"] = report.subject
     msg["From"] = sender

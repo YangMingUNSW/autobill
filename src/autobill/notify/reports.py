@@ -130,7 +130,7 @@ def send_pending_reports(
             conn.executemany(
                 "UPDATE bills SET reported_at = ? WHERE id = ?", [(stamp, i) for i in bill_ids]
             )
-            record_sent(conn, cycle, message["Message-ID"], report.complete)
+            record_sent(conn, cycle, message["Message-ID"], report.ready)
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")
@@ -141,7 +141,7 @@ def send_pending_reports(
 
 
 def send_year_review(
-    conn: sqlite3.Connection, mailer, fx, rules=None, *, today=None
+    conn: sqlite3.Connection, mailer, fx, rules=None, *, today=None, portfolio=()
 ) -> tuple[int | None, str | None]:
     """Last year's review, once, in the run whose January e-mail went out complete
     (docs/notify.md#年度回顾, report.year.due_year). Recorded only after the mail server
@@ -154,14 +154,27 @@ def send_year_review(
     if year is None:
         return None, None
     try:
-        message, _ = build_year_email(
-            conn, year, fx, mailer.config.username, mailer.config.to_addr, rules=rules
+        message, report = build_year_email(
+            conn,
+            year,
+            fx,
+            mailer.config.username,
+            mailer.config.to_addr,
+            rules=rules,
+            portfolio=portfolio,
         )
         mailer.send(message)
     except Exception as exc:  # noqa: BLE001 - reported to the caller; the next run tries again
         return year, f"{type(exc).__name__}: {exc}"
-    conn.execute(
-        "INSERT INTO year_reviews (year, message_id, sent_at) VALUES (?, ?, ?)",
-        (year, message["Message-ID"], now()),
-    )
+    conn.execute("BEGIN")
+    try:
+        conn.execute(
+            "INSERT INTO year_reviews (year, message_id, sent_at) VALUES (?, ?, ?)",
+            (year, message["Message-ID"], now()),
+        )
+        conn.execute("INSERT INTO year_versions VALUES (?, ?)", (year, report.digest))
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
     return year, None

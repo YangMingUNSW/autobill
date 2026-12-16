@@ -34,6 +34,7 @@ from pathlib import Path
 
 import yaml
 
+from autobill.categories.names import merchant_key
 from autobill.config import data_dir
 from autobill.model import TxnType
 
@@ -77,7 +78,8 @@ def _needle(keyword: str) -> tuple[bool, str]:
 @dataclass(frozen=True)
 class Rules:
     rules: tuple[tuple[str, tuple[str, ...]], ...]  # (category, keywords)
-    learned: tuple[tuple[str, str], ...] = ()  # (merchant, category) from the AI, used last
+    learned: tuple[tuple[tuple[str, str], str], ...] = ()
+    overrides: tuple[tuple[tuple[str, str], str], ...] = ()
 
     @classmethod
     def from_yaml(cls, text: str, source: str = "rules") -> Rules:
@@ -94,14 +96,19 @@ class Rules:
 
     def __add__(self, later: Rules) -> Rules:
         """These rules first, then `later`'s: a category may then appear twice."""
-        return Rules(self.rules + later.rules, self.learned or later.learned)
-
-    def with_learned(self, learned: dict[str, str]) -> Rules:
-        return replace(self, learned=tuple(sorted(learned.items())))
+        return Rules(
+            self.rules + later.rules,
+            self.learned or later.learned,
+            self.overrides or later.overrides,
+        )
 
     @cached_property
-    def _learned(self) -> dict[str, str]:
+    def _learned(self):
         return dict(self.learned)
+
+    @cached_property
+    def _overrides(self):
+        return dict(self.overrides)
 
     @cached_property
     def _needles(self) -> tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]:
@@ -123,21 +130,28 @@ class Rules:
         description: str,
         txn_type: TxnType = TxnType.PURCHASE,
         merchant: str | None = None,
+        location: str | None = None,
     ) -> str:
         if txn_type in TYPE_CATEGORIES:
             return TYPE_CATEGORIES[txn_type]
         found = self._match(description, merchant)
         if found is not None:
             return found
-        return self._learned.get(merchant or description, UNCATEGORISED)
+        key = merchant_key(merchant or description, location)
+        return self._overrides.get(key, self._learned.get(key, UNCATEGORISED))
 
     def by_ai(
-        self, description: str, txn_type: TxnType = TxnType.PURCHASE, merchant: str | None = None
+        self,
+        description: str,
+        txn_type: TxnType = TxnType.PURCHASE,
+        merchant: str | None = None,
+        location: str | None = None,
     ) -> bool:
         """The category comes from an AI answer, not a rule."""
         if txn_type in TYPE_CATEGORIES or self._match(description, merchant) is not None:
             return False
-        return (merchant or description) in self._learned
+        key = merchant_key(merchant or description, location)
+        return key not in self._overrides and key in self._learned
 
     def _match(self, description: str, merchant: str | None) -> str | None:
         text = f"{description} {merchant}" if merchant else description
@@ -170,8 +184,23 @@ def load_rules(conn: sqlite3.Connection | None = None) -> Rules:
     if path.exists():
         rules = Rules.from_yaml(path.read_text(encoding="utf-8"), str(path)) + rules
     if conn is not None:
-        learned = conn.execute(
-            "SELECT merchant, COALESCE(category, ?) FROM ai_categories", (OTHER,)
+        learned = {}
+        conflicts = set()
+        for name, place, category in conn.execute(
+            "SELECT merchant, location, COALESCE(category, ?) FROM ai_categories", (OTHER,)
+        ):
+            key = merchant_key(name, place)
+            if key in learned and learned[key] != category:
+                conflicts.add(key)
+            learned[key] = category
+        # Conflicting legacy spellings require manual review.
+        overrides = {
+            (n, p): c
+            for n, p, c in conn.execute("SELECT name, location, category FROM merchant_overrides")
+        }
+        rules = replace(
+            rules,
+            learned=tuple((k, v) for k, v in learned.items() if k not in conflicts),
+            overrides=tuple(overrides.items()),
         )
-        rules = rules.with_learned({r[0]: r[1] for r in learned})
     return rules

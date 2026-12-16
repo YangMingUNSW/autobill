@@ -40,7 +40,8 @@ def uncategorised_merchants(
     """Purchases no rule matches, grouped by merchant, largest CNY total first.
     `cycle` limits them to the statements issued in that month."""
     query = (
-        "SELECT t.description_raw, t.merchant, t.amount, t.currency, b.email_date"
+        "SELECT t.description_raw, t.merchant_location, t.merchant,"
+        " t.amount, t.currency, b.email_date"
         " FROM transactions t JOIN bills b ON b.id = t.bill_id WHERE t.txn_type = ?"
     )
     args: list = [TxnType.PURCHASE.value]
@@ -50,7 +51,12 @@ def uncategorised_merchants(
         args += [start.isoformat(), end.isoformat()]
     found: dict[str, Unknown] = {}
     for r in conn.execute(query, args):
-        if rules.categorize(r["description_raw"], TxnType.PURCHASE, r["merchant"]) != UNCATEGORISED:
+        if (
+            rules.categorize(
+                r["description_raw"], TxnType.PURCHASE, r["merchant"], r["merchant_location"]
+            )
+            != UNCATEGORISED
+        ):
             continue
         name = r["merchant"] or r["description_raw"]
         entry = found.setdefault(name, Unknown(name))

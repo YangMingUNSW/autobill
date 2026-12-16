@@ -179,15 +179,15 @@ def test_resend_rebuilds_the_month_from_the_data_as_it_stands(cli_env, monkeypat
     reported = db.execute("SELECT id, reported_at FROM bills ORDER BY id").fetchall()
     rules = load_rules()  # the rules alone: which merchants are still 未分类
     unknown = {
-        r[1] or r[0]
-        for r in db.execute("SELECT description_raw, merchant FROM transactions"
+        (r[1] or r[0], r[2])
+        for r in db.execute("SELECT description_raw, merchant, merchant_location FROM transactions"
                             " WHERE txn_type = 'purchase'")
         if rules.categorize(r[0], TxnType.PURCHASE, r[1]) == UNCATEGORISED
     }  # fmt: skip
     assert unknown
-    db.executemany(  # as the AI would have written them after the first e-mail went out
-        "INSERT INTO ai_categories VALUES (?, '健身', '健身', 'high', '', 0, NULL, NULL, 'm', 't')",
-        [(name,) for name in unknown],
+    db.executemany(  # Seed the cache for every location, including legacy names.
+        "INSERT INTO ai_categories VALUES (?, '健身', '健身', 'high', '', 0, ?, NULL, 'm', 't')",
+        list(unknown),
     )
     db.commit()
 

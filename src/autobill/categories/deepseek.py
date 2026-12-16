@@ -15,7 +15,7 @@ from collections.abc import Callable
 
 import httpx
 
-from autobill.categories.names import shown_name
+from autobill.categories.names import allowed_label, shown_name
 from autobill.categories.provider import (
     API_KEY_ENV,
     CONFIDENCE,
@@ -165,6 +165,20 @@ def _prompt(merchants: list[MerchantInfo], categories: list[str], search: bool) 
     lines += [f"- {c}" + (f": {HINTS[c]}" if c in HINTS else "") for c in categories]
     listed = []
     for i, m in enumerate(merchants, 1):
+        if (
+            not allowed_label(shown_name(m.name))
+            or (m.location is not None and not allowed_label(m.location, 40))
+            or (
+                m.currency is not None
+                and not (
+                    len(m.currency) == 3
+                    and m.currency.isascii()
+                    and m.currency.isalpha()
+                    and m.currency.isupper()
+                )
+            )
+        ):
+            raise BadAnswer("商户信息未通过外发检查")
         fields = (
             ("merchant", shown_name(m.name)),
             ("location", m.location),

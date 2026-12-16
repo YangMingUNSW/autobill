@@ -117,7 +117,7 @@ def test_progress_while_cards_are_still_to_come(db):
     }  # fmt: skip
     assert [c.label for c in r.cards][:3] == ["农业银行 0001", "农业银行 0002", "建设银行 0004"]
     assert (r.arrived, len(r.cards)) == (3, 6) and not r.complete
-    assert r.status_line == "还有 2 张待出账，1 张可能无账单"
+    assert r.status_line == "已收 3/6 张 · 2 张待出账 · 1 张超过一周未收到 · 仅统计已收账单"
     assert r.subject == "📊 2026年9月账单"
 
 
@@ -129,10 +129,11 @@ def test_a_card_is_pending_until_a_week_after_its_usual_day(db):
     assert "已过一周" in ccb(date(2026, 9, 18)).note
 
 
-def test_complete_month_says_so(db):
+def test_ready_does_not_mean_complete(db):
     conn, fx = db
     r = report(conn, fx, today=date(2026, 9, 30))
-    assert r.complete and r.status_line == "本期账单已齐，3 张可能无账单"
+    assert r.ready and not r.complete
+    assert r.status_line == "已收 3/6 张 · 3 张超过一周未收到 · 仅统计已收账单"
     # the due date lives on the card's own row, not in a separate timeline
     assert "10月5日还款" in next(c for c in r.cards if "0003" in c.label).note
 
@@ -214,7 +215,7 @@ def test_email_is_made_for_ios_mail(db):
     assert 'name="format-detection" content="telephone=no, date=no' in html
     assert 'name="color-scheme" content="light dark"' in html
     assert "x-apple-data-detectors" in html and "prefers-color-scheme: dark" in html
-    assert '<div class="preheader">本期应还 ¥' in html
+    assert '<div class="preheader">已收 3/6 张' in html
     assert "<img" not in html and "href=" not in html and "http" not in html
     assert "<script" not in html  # inline SVG only, no script and no outside images
     assert 'class="slice' in html  # the donuts are inline SVG
@@ -268,7 +269,7 @@ def test_the_month_is_called_a_bill_and_says_when_its_money_was_spent(db):
     )  # fmt: skip
     assert title < period < status
     text = msg.get_body(("plain",)).get_content()
-    assert text.startswith("2026年9月账单\n消费 8月2日–9月16日\n还有 2 张待出账")
+    assert text.startswith("2026年9月账单\n消费 8月2日–9月16日\n已收 3/6 张 · 2 张待出账")
     assert "本月" not in html and "本月" not in text
 
 
@@ -362,7 +363,8 @@ def test_the_month_goes_out_once_its_missing_cards_run_out_of_time(db):
     final = sent_messages()[-1]
     assert final["Subject"] == "📊 2026年9月账单"
     assert final["In-Reply-To"] is None  # the month's only e-mail: nothing to follow
-    assert "本期账单已齐" in final.get_body(("html",)).get_content()
+    html = final.get_body(("html",)).get_content()
+    assert "本期账单已齐" not in html and "仅统计已收账单" in html
     assert send(conn, fx, date(2026, 10, 30)).emails == 0  # sent once, never again
 
 
@@ -379,7 +381,7 @@ def test_cycle_complete_agrees_with_the_built_report(db, cycle, today):
     """The cheap check decides whether the e-mail is built at all, so it must never drift
     from the report's own verdict."""
     conn, fx = db
-    assert cycle_complete(conn, cycle, PORTFOLIO, today) is report(conn, fx, cycle, today).complete
+    assert cycle_complete(conn, cycle, PORTFOLIO, today) is report(conn, fx, cycle, today).ready
 
 
 def test_statements_arriving_together_share_one_email(sample_db):
@@ -787,3 +789,13 @@ def test_rows_open_in_the_email_and_nothing_else_is_needed(db):
         assert s.label in html and s.label in text
     assert "<script" not in html and "onclick" not in html
     assert "touch-action: manipulation" in html  # taps answer at once
+
+
+@pytest.mark.parametrize(("status", "label"), [("WARN", "对账异常"), ("UNVERIFIED", "未核实")])
+def test_unchecked_amount_is_visible_in_email(db, status, label):
+    conn, fx = db
+    conn.execute("UPDATE bills SET status=? WHERE statement_date LIKE '2026-09-%'", (status,))
+    msg = email(conn, fx)
+    for kind in ("html", "plain"):
+        text = msg.get_body((kind,)).get_content()
+        assert label in text and "需核对" in text and "本期账单已齐" not in text

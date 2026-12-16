@@ -70,6 +70,8 @@ def test_version_1_database_is_migrated(tmp_path):
     path = tmp_path / "old.db"
     old = connect(path)
     save_bill(old, parse(ABC[0]), None)
+    for table in ("merchant_overrides", "year_versions", "ai_categories"):
+        old.execute(f"DROP TABLE {table}")
     old.execute("DROP TABLE cycle_threads")
     old.execute("DROP TABLE folder_cursors")
     old.execute("DROP TABLE alerts")
@@ -78,10 +80,36 @@ def test_version_1_database_is_migrated(tmp_path):
     old.execute("PRAGMA user_version = 1")
     old.close()
     conn = connect(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 7
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 8
     assert conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM year_reviews").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM parser_versions").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM cycle_threads").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM folder_cursors").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM bills").fetchone()[0] == 1
+
+
+def test_v7_ai_answers_survive_migration(tmp_path):
+    import sqlite3
+
+    from autobill.categories.rules import UNCATEGORISED, load_rules
+    from autobill.store.db import MIGRATIONS, SCHEMA
+
+    path = tmp_path / "legacy.db"
+    old = sqlite3.connect(path)
+    old.executescript(SCHEMA)
+    for step in range(2, 8):
+        old.executescript(MIGRATIONS[step])
+    old.execute("PRAGMA user_version = 7")
+    old.execute(
+        "INSERT INTO ai_categories VALUES ('Zxy Quux','购物',NULL,'high','',0,"
+        "'North','USD','fake','now')"
+    )
+    old.commit()
+    old.close()
+    conn = connect(path)
+    rules = load_rules(conn)
+    assert rules.categorize("ZXY  QUUX", location="north") == "购物"
+    assert rules.categorize("Zxy Quux", location="South") == UNCATEGORISED
+    assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    conn.close()
