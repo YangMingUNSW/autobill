@@ -341,7 +341,7 @@ def test_the_email_is_made_for_ios_mail(samples, monkeypatch):
     assert "x-apple-data-detectors" in html and "prefers-color-scheme: dark" in html  # _email.css
     assert "<img" not in html and "href=" not in html and "http" not in html
     assert "<script" not in html
-    assert '<div class="preheader">全年消费 ¥' in html
+    assert '<div class="preheader">仅统计已收账单 · 全年消费 ¥' in html
     for heading in ("每个月", "花在哪些地方", "花得最多的商户", "用哪些货币消费", "各张卡"):
         assert f'<div class="sh">{heading}</div>' in html, heading
     assert 'aria-label="2026 年每个月的消费（人民币）：1月 无账单' in html
@@ -474,3 +474,30 @@ def test_twelve_columns_are_narrower_six_stay_as_they_were():
     assert bar_widths(trend_svg(twelve)) == {28.0}
     assert 'aria-label="近 6 期消费（人民币）：' in trend_svg(six)
     assert 'aria-label="2026 年（人民币）：' in trend_svg(twelve, "2026 年")
+
+
+def test_late_december_purchase_revises_automatic_review_only_once(isolated_data_dir, monkeypatch):
+    conn = connect(isolated_data_dir / "autobill.db")
+    january = date(2027, 1, 12)
+    december = date(2026, 12, 18)
+    save_bill(conn, bill(january, [txn(1, december, "Demo", "120")]), None)
+    record_sent(conn, "2027-01", "<january@example.invalid>", complete=True)
+    assert send(conn, FxRates(conn, FxConfig()), january) == (2026, None)
+    from unittest.mock import Mock
+
+    mock = Mock()
+    mock.config.username = "from@example.invalid"
+    mock.config.to_addr = "to@example.invalid"
+    monkeypatch.setattr("autobill.cli.report_mailer", lambda *args: mock)
+    args = ["year-review", "--year", "2026", "--send", "--revise"]
+    assert runner.invoke(app, args).exit_code == 0
+    assert not mock.send.called
+    later = bill(january, [txn(1, december, "Second", "80")])
+    later.account_id = "ABC:0002"
+    save_bill(conn, later, None)
+    assert runner.invoke(app, args).exit_code == 0
+    assert runner.invoke(app, args).exit_code == 0
+    mock.send.assert_called_once()
+    msg = mock.send.call_args.args[0]
+    assert "修订版" in msg["Subject"] and "200.00" in msg.get_body(("plain",)).get_content()
+    assert msg["In-Reply-To"] == sent_messages()[0]["Message-ID"]

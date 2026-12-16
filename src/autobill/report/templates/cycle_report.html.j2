@@ -52,10 +52,10 @@
   <div class="eyebrow">AutoBill · 信用卡账单</div>
   <h1>{{ r.title }}</h1>
   {% if r.period %}<div class="period">消费 {{ r.period }}</div>{% endif %}
-  <div class="subtitle">{% if r.complete %}✓ {% endif %}{{ r.status_line }}</div>
+  <div class="subtitle">{% if r.complete and not r.unchecked %}✓ {% endif %}{{ r.status_line }}</div>
 
   <section class="card">
-    <div class="caption">本期应还</div>
+    <div class="caption">{% if not r.complete %}已收账单 · {% endif %}本期应还</div>
     <div class="hero">{% if r.due_total is none %}见下方各卡{% else %}{{ r.due_total | yuan }}{% endif %}</div>
     <div class="caption">{{ r.arrived }} 张卡的账单{% if r.missing %} · {{ r.missing }} 张可能无账单{% endif %}</div>
   </section>
@@ -73,7 +73,7 @@
         <div class="trail">
           {% if s.amount %}<div class="amt num">{{ s.amount }}</div>{% endif %}
           {% if s.amount_orig %}<div class="sub num">{{ s.amount_orig }}</div>{% endif %}
-          <div class="state {{ s.state }}">{{ icon(s.state) }}{{ s.chip }}</div>
+          <div class="state {{ s.state }}">{% if s.verification in ("WARN", "UNVERIFIED") %}⚠ {% else %}{{ icon(s.state) }}{% endif %}{{ s.chip }}</div>
         </div>
       </div>
     </div>

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from autobill.model import Bill, BillBalance, Transaction
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS emails (
@@ -161,6 +161,28 @@ CREATE TABLE IF NOT EXISTS parser_versions (
     version INTEGER NOT NULL,             -- the version the stored e-mails were last read with
     seen_at TEXT NOT NULL
 );
+""",
+    8: """
+BEGIN;
+CREATE TABLE IF NOT EXISTS year_versions (
+    year INTEGER PRIMARY KEY REFERENCES year_reviews(year),
+    digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS merchant_overrides (
+    name TEXT NOT NULL, location TEXT NOT NULL, category TEXT NOT NULL,
+    PRIMARY KEY (name, location)
+);
+ALTER TABLE ai_categories RENAME TO old_categories;
+CREATE TABLE ai_categories (
+    merchant TEXT NOT NULL, category TEXT, guess TEXT, confidence TEXT NOT NULL,
+    reason TEXT NOT NULL, searched INTEGER NOT NULL, location TEXT, currency TEXT,
+    model TEXT NOT NULL, asked_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX ai_place ON ai_categories(merchant, COALESCE(location, ''));
+INSERT INTO ai_categories SELECT * FROM old_categories;
+DROP TABLE old_categories;
+PRAGMA user_version = 8;
+COMMIT;
 """,
 }
 

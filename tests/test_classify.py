@@ -374,3 +374,74 @@ def test_an_ai_that_fails_never_holds_the_month_back(run_env):
     result = runner.invoke(app, ["run"])
     assert "AI 分类没有完成" in result.output and "账单邮件等" not in result.output
     assert reports()  # the month goes out; the AI error is alerted
+
+
+def test_merchant_place_and_manual_correction_survive_reopen(isolated_data_dir):
+    from datetime import date
+
+    from test_year import bill, txn
+
+    from autobill.store.db import connect, save_bill
+
+    path = isolated_data_dir / "autobill.db"
+    conn = connect(path)
+    day = date(2026, 1, 1)
+    rows = [
+        txn(i, day, "Demo", "10", merchant=name, merchant_location=place)
+        for i, (name, place) in enumerate(
+            [("Zxy Quux", "North"), ("ZXY  QUUX", "NORTH"), ("Zxy Quux", "South")], 1
+        )
+    ]
+    save_bill(conn, bill(day, rows), None)
+    model = FakeModel(known={"Zxy Quux": Verdict("餐饮", "high")})
+    classify_merchants(conn, model, load_rules(conn), AiConfig())
+    assert len(model.calls) == 2
+    conn.close()
+    conn = connect(path)
+    assert not pending_merchants(conn, load_rules(conn))
+    args = ["merchant-category", "Zxy Quux", "--location", "North"]
+    runner = CliRunner()
+    assert runner.invoke(app, [*args, "--category", "娱乐"]).exit_code == 0
+    rules = load_rules(conn)
+    assert rules.categorize("ZXY  QUUX", location="north") == "娱乐"
+    assert not rules.by_ai("Zxy Quux", location="North")
+    assert rules.categorize("Zxy Quux", location="South") == "餐饮"
+    assert rules.categorize("Zxy Quux") == UNCATEGORISED
+    assert runner.invoke(app, [*args, "--clear"]).exit_code == 0
+    assert load_rules(conn).categorize("Zxy Quux", location="north") == "餐饮"
+
+
+def test_unsafe_merchants_never_reach_model(isolated_data_dir):
+    from datetime import date
+
+    from test_year import bill, txn
+
+    from autobill.store.db import connect, save_bill
+
+    conn = connect(isolated_data_dir / "autobill.db")
+    day = date(2026, 1, 1)
+    names = [
+        None,
+        "Shop REF ABC",
+        "Demo9999",
+        "Demo 1234567890123456",
+        "Shop 2026-10-12",
+        "Shop ¥12.34",
+        "Shop １２３",
+        "Shop",
+    ]
+    rows = [
+        txn(
+            i,
+            day,
+            "Bank narrative",
+            "10",
+            merchant=name,
+            merchant_location="ref 1234" if name == "Shop" else None,
+        )
+        for i, name in enumerate(names, 1)
+    ]
+    save_bill(conn, bill(day, rows), None)
+    model = FakeModel()
+    classify_merchants(conn, model, load_rules(conn), AiConfig())
+    assert not model.calls and not stored(conn)

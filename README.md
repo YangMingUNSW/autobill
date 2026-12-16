@@ -14,7 +14,7 @@
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
-AutoBill reads the credit-card e-statements that Chinese banks (ABC, CCB, BOC and ICBC) send to a dedicated mailbox, parses them with fixed rules, reconciles every statement against the bank's own totals, and sends you one clean e-mail per statement month, plus a year in review each January, designed for Apple Mail on iPhone. Your statements and the database stay on your own server; the little that goes out is listed under [Privacy](#privacy).
+AutoBill reads the credit-card e-statements that Chinese banks (ABC, CCB, BOC and ICBC) send to a dedicated mailbox, parses them with fixed rules, reconciles every statement against the bank's own totals, and sends you one clean e-mail per statement month, plus a year in review each January, designed for Apple Mail on iPhone. By default, monthly reports include a full database backup. See [Privacy](#privacy).
 
 <table>
   <tr>
@@ -97,7 +97,7 @@ Every 30 minutes AutoBill reads the new statements in the mailbox folder, parses
 
 ## Privacy
 - **Your mailbox is read-only.** Folders are opened with `EXAMINE` and messages fetched with `BODY.PEEK[]`: nothing is deleted, moved or marked as read.
-- **Your data stays on your server.** Statements and the SQLite database live in the data directory. What leaves it are the e-mails to your own mailbox, the monthly one with a backup of the database.
+- **Local storage and e-mail copies.** Original messages stay in the data directory. By default, monthly reports attach the full SQLite database, including transaction history, message metadata and classifications. Gzip compresses the attachment without encrypting it. Protect the receiving mailbox. Setting `backup.enabled: false` disables both attachments and local monthly copies.
 - **Few outbound connections:** your own IMAP and SMTP servers; [Frankfurter](https://frankfurter.dev), which receives a currency code and a date; and, only if you configure one, an AI endpoint that receives merchant name, location and currency, never amounts, dates or card numbers.
 - **The e-mails load nothing.** No remote images, no tracking pixels, no scripts.
 
@@ -184,7 +184,7 @@ Nothing, unless you configure an endpoint. If you do, it only receives the name,
 <details>
 <summary><b>What if the server disappears?</b></summary>
 
-Each monthly e-mail carries a compressed copy of the database, so your mailbox is the off-site backup. Restoring it is described in [docs/deploy.md](docs/deploy.md) (Chinese).
+By default, each monthly e-mail carries a compressed copy of the database, so your mailbox is the off-site backup. Restoring it is described in [docs/deploy.md](docs/deploy.md) (Chinese).
 </details>
 
 ## Acknowledgements

@@ -19,6 +19,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field, replace
 
+from autobill.categories.names import allowed_label, merchant_key, shown_name, tidy
 from autobill.categories.provider import (
     BadAnswer,
     CategorySuggester,
@@ -54,27 +55,46 @@ def choosable(categories: list[str]) -> list[str]:
 def pending_merchants(conn: sqlite3.Connection, rules: Rules) -> list[MerchantInfo]:
     """Uncategorised purchase merchants never asked before, the most frequent first.
     Only the name, the printed location and the currency paid in are kept."""
-    asked = {r[0] for r in conn.execute("SELECT merchant FROM ai_categories")}
-    found: dict[str, MerchantInfo] = {}
-    counts: dict[str, int] = {}
-    paid: dict[str, list[str]] = {}
+    asked = {merchant_key(*r) for r in conn.execute("SELECT merchant, location FROM ai_categories")}
+    found = {}
+    counts = Counter()
+    paid = {}
     rows = conn.execute(
         "SELECT description_raw, merchant, merchant_location, currency, orig_currency"
-        " FROM transactions WHERE txn_type = ?",
+        " FROM transactions WHERE txn_type = ? AND merchant IS NOT NULL",
         (TxnType.PURCHASE.value,),
     )
     for r in rows:
-        if rules.categorize(r["description_raw"], TxnType.PURCHASE, r["merchant"]) != UNCATEGORISED:
+        raw = r["merchant"]
+        name = shown_name(tidy(raw))
+        place = tidy(r["merchant_location"] or "") or None
+        if not allowed_label(name) or (place and not allowed_label(place, 40)):
             continue
-        name = r["merchant"] or r["description_raw"]
-        if name in asked:
+        key = merchant_key(raw, place)
+        if (
+            key in asked
+            or rules.categorize(r["description_raw"], TxnType.PURCHASE, raw, place) != UNCATEGORISED
+        ):
             continue
-        counts[name] = counts.get(name, 0) + 1
-        location = r["merchant_location"] if r["merchant"] else None  # else it is in the name
-        found.setdefault(name, MerchantInfo(name, location))
-        paid.setdefault(name, []).append(r["orig_currency"] or r["currency"])
-    merchants = [replace(m, currency=paid_in(paid[m.name], m.location)) for m in found.values()]
-    return sorted(merchants, key=lambda m: (-counts[m.name], m.name))
+        counts[key] += 1
+        found.setdefault(key, MerchantInfo(name, place))
+        paid.setdefault(key, []).append(r["orig_currency"] or r["currency"])
+    return [
+        replace(found[k], currency=paid_in(paid[k], found[k].location))
+        for k in sorted(found, key=lambda k: (-counts[k], k))
+    ]
+
+
+def _batches(todo):
+    # Provider responses are keyed by name, so two branches need distinct requests.
+    batch = []
+    for m in todo:
+        if len(batch) == BATCH or any(other.name == m.name for other in batch):
+            yield batch
+            batch = []
+        batch.append(m)
+    if batch:
+        yield batch
 
 
 def paid_in(currencies: list[str], location: str | None) -> str | None:
@@ -108,8 +128,7 @@ def classify_merchants(
     result = ClassifyResult(left=len(pending) - len(todo))
     categories = choosable(rules.categories)
     try:
-        for start in range(0, len(todo), BATCH):
-            batch = todo[start : start + BATCH]
+        for batch in _batches(todo):
             first = _ask(suggester, batch, categories)
             for merchant in batch:
                 verdict = first.get(merchant.name) or Verdict(None, "low", "AI 没有回答")
@@ -150,9 +169,12 @@ def _usable(verdict: Verdict) -> bool:
 
 def _record(conn, result, merchant: MerchantInfo, verdict: Verdict, model: str, save: bool):
     used = _usable(verdict)
-    result.verdicts[merchant.name] = verdict
+    label = merchant.name
+    if label in result.verdicts:
+        label += f" ({merchant.location or '未知地点'})"
+    result.verdicts[label] = verdict
     if used:
-        result.used.add(merchant.name)
+        result.used.add(label)
     if save:
         conn.execute(
             """INSERT OR REPLACE INTO ai_categories

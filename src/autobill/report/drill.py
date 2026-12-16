@@ -83,9 +83,9 @@ def spent(bill: Bill, fx: FxRates, rules: Rules, transactions=None) -> list[Spen
     for t in sorted(transactions or bill.transactions, key=lambda t: (t.trans_date, t.line_no)):
         if t.txn_type not in SPENDING_TYPES or t.currency not in have:
             continue
-        category = rules.categorize(t.description_raw, t.txn_type, t.merchant)
+        category = rules.categorize(t.description_raw, t.txn_type, t.merchant, t.merchant_location)
         value = t.amount * have[t.currency]
-        by_ai = rules.by_ai(t.description_raw, t.txn_type, t.merchant)
+        by_ai = rules.by_ai(t.description_raw, t.txn_type, t.merchant, t.merchant_location)
         shown = txn_line(t, category, False, False, by_ai, card, value)
         shop = t.merchant or t.description_raw
         out.append(

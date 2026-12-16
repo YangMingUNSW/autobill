@@ -89,7 +89,8 @@ def _rows(conn: sqlite3.Connection, month: str) -> list[sqlite3.Row]:
     types = [t.value for t in SPENDING_TYPES + REDUCING_TYPES]
     return conn.execute(
         f"""SELECT b.account_id, b.statement_date, b.status, b.email_date,
-                   t.currency, t.amount, t.txn_type, t.description_raw, t.merchant
+                   t.currency, t.amount, t.txn_type, t.description_raw,
+                   t.merchant_location, t.merchant
             FROM transactions t JOIN bills b ON b.id = t.bill_id
             WHERE t.trans_date >= ? AND t.trans_date < ?
               AND t.txn_type IN ({", ".join("?" * len(types))})
@@ -139,7 +140,9 @@ def monthly_summary(
         if txn_type in CREDIT_NAMES:
             credits[CREDIT_NAMES[txn_type]] += cny
             continue
-        category = rules.categorize(r["description_raw"], txn_type, r["merchant"])
+        category = rules.categorize(
+            r["description_raw"], txn_type, r["merchant"], r["merchant_location"]
+        )
         categories[category] += cny
         if txn_type == TxnType.PURCHASE:
             name = r["merchant"] or r["description_raw"]

@@ -13,6 +13,7 @@ import typer
 
 from autobill import build_label
 from autobill.categories.ai import classify_merchants, forget_unsure
+from autobill.categories.names import merchant_key
 from autobill.categories.provider import SuggesterUnavailable, get_suggester
 from autobill.categories.rules import load_rules
 from autobill.config import data_dir, load_config
@@ -223,7 +224,7 @@ def resend(
         rules=load_rules(conn),
     )
     mailer.send(message)
-    record_sent(conn, cycle, message["Message-ID"], report.complete)
+    record_sent(conn, cycle, message["Message-ID"], report.ready)
     typer.echo(f"已重发 {cycle} 账单月的邮件，收件人 {mailer.config.to_addr}。")
     typer.echo("内容按现在的账单和分类重算，并进同一个对话；账单的已发送状态没有改动。")
 
@@ -264,6 +265,13 @@ def preview_email(
 @app.command("year-review")
 def year_review(
     year: Annotated[int, typer.Option("--year", help="Year to review, e.g. 2026.")],
+    revise: Annotated[
+        bool,
+        typer.Option(
+            "--revise",
+            help="With --send: update an automatic review for changed transactions once.",
+        ),
+    ] = False,
     output: Annotated[
         Path | None, typer.Option("--output", "-o", help="HTML file to write.")
     ] = None,
@@ -277,6 +285,8 @@ def year_review(
     the year so far on the phone, or for sending it again after a fix, and is not recorded.
     """
     conn = open_database()
+    if revise and not send:
+        raise typer.BadParameter("--revise 需要同时指定 --send，请先预览。")
     has_spending = conn.execute(
         "SELECT 1 FROM transactions WHERE substr(trans_date, 1, 4) = ?", (str(year),)
     ).fetchone()
@@ -290,16 +300,42 @@ def year_review(
         if mailer is None:
             raise typer.Exit(1)
         message, report = build_year_email(
-            conn, year, fx, mailer.config.username, mailer.config.to_addr, rules=rules
+            conn,
+            year,
+            fx,
+            mailer.config.username,
+            mailer.config.to_addr,
+            rules=rules,
+            portfolio=config.cards.portfolio,
         )
+        if revise:
+            previous = conn.execute(
+                "SELECT message_id, digest FROM year_reviews "
+                "LEFT JOIN year_versions USING(year) WHERE year = ?",
+                (year,),
+            ).fetchone()
+            if previous is None:
+                raise typer.BadParameter("该年度尚未自动发送过回顾，不能修订。")
+            if previous["digest"] == report.digest:
+                typer.echo("年度流水没有变化，未重复发送。")
+                return
+            message.replace_header("Subject", report.subject + "（修订版）")
+            message["In-Reply-To"] = previous["message_id"]
+            message["References"] = previous["message_id"]
     else:
-        report = build_year_report(conn, year, fx, rules)
+        report = build_year_report(conn, year, fx, rules, portfolio=config.cards.portfolio)
     if output is not None:
         output.write_text(render_year_html(report), encoding="utf-8")
         typer.echo(f"已生成 {year} 年度回顾的预览：{output}")
         typer.echo("用浏览器打开，按 F12 切到手机尺寸，就能看到手机上的排版。")
     if mailer is not None:
         mailer.send(message)
+        if revise:
+            conn.execute(
+                "INSERT OR REPLACE INTO year_versions VALUES (?, ?)", (year, report.digest)
+            )
+            typer.echo(f"已发送 {year} 年度回顾修订版。")
+            return
         typer.echo(f"已发送 {year} 年度回顾，收件人 {mailer.config.to_addr}。")
         if conn.execute("SELECT 1 FROM year_reviews WHERE year = ?", (year,)).fetchone():
             typer.echo("按现在的数据重算后重发；自动发送的记录没有改动。")
@@ -373,6 +409,32 @@ def uncategorised(
         typer.echo(f"{i:>3}. {u.name}  {u.count} 笔  {u.amount_text}")
     typer.echo("")
     typer.echo(rules_snippet(shown))
+
+
+@app.command("merchant-category")
+def merchant_category(
+    name: Annotated[str, typer.Argument(help="Merchant name as printed.")],
+    location: Annotated[
+        str, typer.Option("--location", help="Printed location, omit only if absent.")
+    ] = "",
+    category: Annotated[
+        str | None, typer.Option("--category", help="Set a local correction.")
+    ] = None,
+    clear: Annotated[bool, typer.Option("--clear", help="Remove this local correction.")] = False,
+) -> None:
+    """Inspect or correct one merchant at one location. Keyword rules still win."""
+    conn = open_database()
+    key = merchant_key(name, location)
+    if not key[0] or (clear and category is not None):
+        raise typer.BadParameter("需要商户名，--category 和 --clear 不能同时使用。")
+    if category is not None:
+        if category not in load_rules(conn).categories:
+            raise typer.BadParameter("请使用已有的消费分类。")
+        conn.execute("INSERT OR REPLACE INTO merchant_overrides VALUES (?, ?, ?)", (*key, category))
+    elif clear:
+        conn.execute("DELETE FROM merchant_overrides WHERE name = ? AND location = ?", key)
+    current = load_rules(conn).categorize(name, merchant=name, location=location)
+    typer.echo(f"按商户名和地点匹配：{current}。账单原文命中关键词时以规则为准。")
 
 
 @app.command()

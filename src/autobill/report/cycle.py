@@ -120,9 +120,13 @@ class CardState:
     amount: str = ""  # what is owed, in CNY when a rate is known
     amount_orig: str = ""  # a foreign card also shows what the bank itself asks for
 
+    verification: str = ""
+
     @property
     def chip(self) -> str:
-        return CHIPS[self.state]
+        return {"WARN": "对账异常", "UNVERIFIED": "未核实"}.get(
+            self.verification, CHIPS[self.state]
+        )
 
 
 @dataclass
@@ -175,8 +179,16 @@ class CycleReport:
         return f"📊 {self.title}"
 
     @property
+    def ready(self) -> bool:
+        return self.pending == 0
+
+    @property
     def complete(self) -> bool:
-        return self._count("pending") == 0
+        return bool(self.cards) and self.arrived == len(self.cards)
+
+    @property
+    def unchecked(self) -> int:
+        return sum(c.verification in ("WARN", "UNVERIFIED") for c in self.cards)
 
     @property
     def arrived(self) -> int:
@@ -192,16 +204,25 @@ class CycleReport:
 
     @property
     def status_line(self) -> str:
-        maybe = f"，{self.missing} 张可能无账单" if self.missing else ""
+        parts = [f"已收 {self.arrived}/{len(self.cards)} 张"]
         if self.complete:
-            return f"本期账单已齐{maybe}"
-        return f"还有 {self.pending} 张待出账{maybe}"
+            parts.append("本期账单已齐")
+        else:
+            if self.pending:
+                parts.append(f"{self.pending} 张待出账")
+            if self.missing:
+                parts.append(f"{self.missing} 张超过一周未收到")
+            parts.append("仅统计已收账单")
+        if self.unchecked:
+            parts.append(f"{self.unchecked} 张需核对")
+        return " · ".join(parts)
 
     @property
     def preview(self) -> str:
         """The grey line Mail shows under the subject."""
         total = f"¥{self.due_total}" if self.due_total is not None else "见邮件"
-        return f"本期应还 {total} · {self.arrived} 张卡 · 消费 ¥{self.spend_total}"
+        notice = "" if self.complete and not self.unchecked else self.status_line + " · "
+        return f"{notice}本期应还 {total} · {self.arrived} 张卡 · 消费 ¥{self.spend_total}"
 
     @property
     def trend_shown(self) -> bool:
@@ -507,6 +528,7 @@ def build_cycle_report(
                 _arrived_note(bill, view),
                 _amount_text(bill, view),
                 _amount_orig(bill, view),
+                bill.status,
             )
         )
         views.append((label, view))
@@ -566,7 +588,7 @@ def cycle_complete(
     today: date | None = None,
 ) -> bool:
     """Whether every card expected this month has either issued a statement or run out of
-    time (docs/notify.md#账单月邮件). The same verdict as `CycleReport.complete`, but
+    time (docs/notify.md#账单月邮件). The same verdict as `CycleReport.ready`, but
     without loading a single bill: the month's e-mail is only built once this is true, and
     until then it would be built and thrown away every half hour.
     """

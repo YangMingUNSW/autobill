@@ -25,6 +25,7 @@ builds the filter by month and category, report/year_mail.py the e-mail.
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -42,6 +43,7 @@ from autobill.report.cycle import (
     MonthBar,
     Segment,
     category_segments,
+    expected_cards,
     latest_bills,
     make_segment,
 )
@@ -85,6 +87,8 @@ class YearReport:
     complete: bool  # the January statements after the year are in: December is all there
     generated_at: str
     build: str
+    digest: str
+    coverage: str
     explorer: Explorer | None = None  # the e-mail's filter by month and category
 
     @property
@@ -131,7 +135,9 @@ class YearReport:
     @property
     def preview(self) -> str:
         """The grey line Mail shows under the subject."""
-        return f"全年消费 ¥{self.spend_total} · 月均 {self.average} · {self.purchases} 笔消费"
+        return (
+            "" if self.complete else "仅统计已收账单 · "
+        ) + f"全年消费 ¥{self.spend_total} · 月均 {self.average} · {self.purchases} 笔消费"
 
     @property
     def change(self) -> str:
@@ -195,6 +201,7 @@ def build_year_report(
     fx: FxRates,
     rules: Rules,
     *,
+    portfolio=(),
     now: datetime | None = None,
 ) -> YearReport:
     """The calendar year by transaction date, counted the way the months' e-mails count."""
@@ -207,7 +214,27 @@ def build_year_report(
     cards: dict[str, Decimal] = {}
     spent: list[tuple[int, drill.Spent]] = []  # (month, line): what the filter lists
     bought: dict[int, int] = {}  # purchases by month
+    january = f"{year + 1}-01"
+    arrived = latest_bills(conn, january)
+    expected = expected_cards(conn, january, portfolio)
+    unchecked = set()
+    entries = []
     for bill, month, txns, view in _pieces(conn, year, fx, rules):
+        if bill.status != "OK":
+            unchecked.add((bill.account_id, bill.statement_date))
+        # Fingerprint counted inputs only. Rendering time, rates and category changes
+        # must not turn a retry into a new late-statement revision.
+        entries.extend(
+            (
+                bill.account_id,
+                str(bill.statement_date),
+                str(t.trans_date),
+                t.txn_type.value,
+                t.currency,
+                str(t.amount),
+            )
+            for t in txns
+        )
         spend_by_month[month] = spend_by_month.get(month, ZERO) + view.spend_cny_value
         cards[bill.account_id] = cards.get(bill.account_id, ZERO) + view.spend_cny_value
         for name, value in view.categories.items():
@@ -238,6 +265,16 @@ def build_year_report(
         max(have, key=lambda b: b.value).current = True
     tones = {s.name: s.tone for s in category_segments(categories)}
     explorer = build_explorer(spent, spend_by_month, bought, tones)
+    complete = bool(arrived) and len(arrived) == len(expected)
+    coverage = (
+        f"次年 1 月账单已收 {len(arrived)}/{len(expected)} 张"
+        if expected
+        else "尚未收到次年 1 月账单"
+    )
+    if not complete:
+        coverage += " · 仅统计已收账单，12 月可能不完整"
+    if unchecked:
+        coverage += f" · {len(unchecked)} 份账单需核对"
     return YearReport(
         year=year,
         bars=bars,
@@ -250,7 +287,9 @@ def build_year_report(
         charges=sum((categories.get(c, ZERO) for c in CHARGES), ZERO),
         previous=_year_spend(conn, year - 1, fx, rules),
         through=through,
-        complete=bool(latest_bills(conn, f"{year + 1}-01")),
+        complete=complete,
+        digest=hashlib.sha256(repr(sorted(entries)).encode()).hexdigest(),
+        coverage=coverage,
         generated_at=(now or datetime.now(CHINA)).strftime("%Y-%m-%d %H:%M"),
         build=build_label(),
         explorer=explorer,

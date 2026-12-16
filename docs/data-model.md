@@ -145,7 +145,7 @@ class Bill(BaseModel):  # 一封邮件可以产出多份 Bill（中行合并账�
 ## SQLite 表
 开启 WAL、`busy_timeout` 和外键约束。实现在 `autobill/store/db.py`，表结构版本记在 `PRAGMA user_version`。
 
-- **表结构的版本**：最初是 `emails`、`bills`、`bill_balances`、`transactions`、`fx_rates`（版本 1），之后依次加了 `cycle_threads`（版本 2）、`folder_cursors`（3）、`alerts`（4）、`ai_categories`（5）、`year_reviews`（6）、`parser_versions`（7）；旧数据库打开时自动升级。`accounts`/`cards`、`runs` 两组表还没有建。
+- **表结构的版本**：最初是 `emails`、`bills`、`bill_balances`、`transactions`、`fx_rates`（版本 1），之后依次加了 `cycle_threads`（版本 2）、`folder_cursors`（3）、`alerts`（4）、`ai_categories`（5）、`year_reviews`（6）、`parser_versions`（7）、按地点区分的 AI 缓存、`merchant_overrides`（本地纠错）和 `year_versions`（最近发送的年度流水摘要）（8）；旧数据库打开时自动升级。`accounts`/`cards`、`runs` 两组表还没有建。
 - **金额存成文本**（如 `"28.25"`），读出来变回 `Decimal`。**不要在 SQL 里对金额 `SUM()`**：SQLite 会先转成浮点数。求和一律在 Python 里做。
 - `save_bill()` 更新已有账单时，`reported_at` 保留原值，汇总块和流水整体替换。
 
@@ -163,7 +163,7 @@ class Bill(BaseModel):  # 一封邮件可以产出多份 Bill（中行合并账�
 | `fx_rates` | 汇率缓存 | `(date, currency)` 唯一 → `rate_to_cny`、`source`（`frankfurter` 或 `config`） |
 | `folder_cursors` | 邮箱文件夹读到哪里 | `folder` 唯一 → `uidvalidity`、`last_uid`：只拉 UID 更大的邮件；UIDVALIDITY 变了就从头再读，靠 Message-ID 去重 |
 | `alerts` | 提醒邮件 | `(kind, key)` 唯一 → `title`、`body`、`sent_at`：同一个问题只发一次 |
-| `ai_categories` | AI 分类的结果 | `merchant` 唯一 → `category`（采用的分类；没把握时为空）、`guess`、`confidence`、`reason`、`searched`、问的时候给了什么（`location`、`currency`）、`model`、`asked_at` |
+| `ai_categories` | AI 分类的结果 | `merchant` 与 `location` 联合唯一（空地点单独匹配） → `category`（采用的分类；没把握时为空）、`guess`、`confidence`、`reason`、`searched`、问的时候给了什么（`location`、`currency`）、`model`、`asked_at` |
 | `cycle_threads` | 账单月邮件的对话 | `cycle` 唯一（如 `2026-09`）→ `message_ids`（已发邮件的 Message-ID，JSON 列表）、`completed_at`（最近一封是否已齐） |
 | `parser_versions` | 已入库的邮件最近一次是用哪一版解析器读的（表结构版本 7） | `name` 唯一（如 `abc_html`）→ `version`、`seen_at`：和程序里的版本不同，下次运行就自动重读（见 [pipeline.md](pipeline.md#运行层)） |
 | `year_reviews` | 年度回顾发过哪一年（表结构版本 6） | `year` 唯一 → `message_id`、`sent_at`：每年只自动发一次；`year-review --send` 手动发的不记（见 [notify.md](notify.md#年度回顾)） |

@@ -236,7 +236,7 @@ def send_reports(conn: sqlite3.Connection, say: Say = print) -> bool:
         cycle, error = result.failed
         say(f"发送失败（{cycle} 账单月）：{error}。没发出去的下次运行会再发。")
         return False
-    year, error = send_year_review(conn, mailer, fx, rules)
+    year, error = send_year_review(conn, mailer, fx, rules, portfolio=config.cards.portfolio)
     if error is not None:
         say(f"{year} 年度回顾发送失败：{error}。下次运行会再发。")
         return False
