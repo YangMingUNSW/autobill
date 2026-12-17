@@ -14,7 +14,11 @@
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
-AutoBill reads the credit-card e-statements that Chinese banks (ABC, CCB, BOC and ICBC) send to a dedicated mailbox, parses them with fixed rules, reconciles every statement against the bank's own totals, and sends you one clean e-mail per statement month, plus a year in review each January, designed for Apple Mail on iPhone. Monthly backups stay local by default. See [Privacy](#privacy).
+**AutoBill turns credit card statements from ABC, CCB, BOC and ICBC into one monthly email.** Run it on your own server to fetch statements from a dedicated mailbox, reconcile them against bank totals and receive a year in review each January. Reports are designed for Apple Mail on iPhone.
+
+[Preview a sample report](#getting-started) · [Set up a mailbox](docs/setup.md) · [Deploy](docs/deploy.md) · [Review privacy](#privacy)
+
+> **Version guide** — [v0.3.0](https://github.com/YangMingUNSW/autobill/releases/tag/v0.3.0) is the latest release. This page describes `main`, which shows statement coverage and reconciliation warnings, pins exchange rates and omits the full database attachment by default. Before upgrading, review [backups, recovery and optional monitoring](docs/operations.md) and the [changelog](CHANGELOG.md).
 
 <table>
   <tr>
@@ -38,7 +42,7 @@ AutoBill reads the credit-card e-statements that Chinese banks (ABC, CCB, BOC an
 <p align="center"><sub>Invented demo data. The e-mails are in Simplified Chinese, like the statements they summarise.</sub></p>
 
 > [!NOTE]
-> **Status:** in daily use, running in Docker every 30 minutes. Four banks are supported, with one e-mail per statement month, the year in review, alert e-mails and optional AI categorisation of merchants the rules miss. The latest release is `v0.3.0`; what has landed since is in the [changelog](CHANGELOG.md), and the [roadmap](docs/project.md#6-分期路线) is in Chinese.
+[Project roadmap (Chinese)](docs/project.md)
 
 ## Features
 - **Deterministic parsing**: fixed rules, never AI, and every statement checked against the bank's own totals.
