@@ -63,7 +63,7 @@ def uncategorised_merchants(
         entry.count += 1
         amount = Decimal(r["amount"])
         try:
-            rate = fx.rate(r["currency"], date.fromisoformat(r["email_date"]))
+            rate = fx.snapshot(r["currency"], date.fromisoformat(r["email_date"]))
             entry.cny += amount * rate.rate_to_cny
         except RateUnavailable:
             entry.unrated[r["currency"]] = entry.unrated.get(r["currency"], ZERO) + amount

@@ -108,7 +108,7 @@ def _lines(rows: list[sqlite3.Row], fx: FxRates) -> tuple[list[Line], dict[tuple
     lines, rates = [], {}
     for (account_id, statement_date, status, email_date, currency), spend in groups.items():
         try:
-            rate = fx.rate(currency, date.fromisoformat(email_date))
+            rate = fx.snapshot(currency, date.fromisoformat(email_date))
             cny = cents(spend * rate.rate_to_cny)
         except RateUnavailable:
             rate, cny = None, None
@@ -170,7 +170,7 @@ def monthly_summary(
 # --- terminal rendering ---------------------------------------------------------
 
 STATUS_NOTE = {"OK": "", "WARN": "  ⚠ 对账有警告", "UNVERIFIED": "  未对账"}
-SOURCE_NOTE = {"frankfurter": "", "config": "，配置汇率", "identity": ""}
+SOURCE_NOTE = {"frankfurter": "", "config": "，配置汇率", "manual": "，人工修订", "identity": ""}
 
 
 def _width(text: str) -> int:

@@ -72,14 +72,14 @@ docker compose up -d                               # 启动：立刻跑一次，
 | 其他命令 | `docker compose run --rm autobill <命令>`，比如 `uncategorised`、`report --month 2026-09` |
 
 - **什么时候更新**：`compose.yaml` 用 `:latest`，但服务器只在你运行 `docker compose pull && docker compose up -d` 时才换版本，GitHub 上有了新版本也不会自动上线。建议每次更新前先备份数据库（做法见下一条），更新后看一眼第一次运行的记录；新版有问题，就按上表退回到 `:sha-短哈希`。
-- **数据都在 `data/` 里**：换镜像、更新版本都不会丢。**备份不用手动做**：每月那封账单邮件自带一份压缩的数据库，服务器上也留在 `data/backups/`（见 [notify.md](notify.md#每月备份)）。想立刻手动取一份，就先 `docker compose stop` 再复制整个 `data/`（数据库是 WAL 模式，最近的改动还在 `autobill.db-wal` 里，只复制 `autobill.db` 会丢），复制完 `docker compose up -d`。
+- 本地月备份默认放在 `data/backups/`。默认不会发送数据库附件。请另行安排[加密异地副本](operations.md)。
 - 容器以普通用户运行，不是 root：默认 uid 1000，`.env` 里的 `AUTOBILL_UID` / `AUTOBILL_GID` 可以改成你自己的。
 - 出问题时会发**提醒邮件**到你的邮箱（见 [notify.md](notify.md#提醒邮件)），不用盯着日志。只有"收信和发信用同一个密码，而这个密码失效了"时发不出提醒，这时看日志，或者注意到月度邮件不来了。
 - 内存：`compose.yaml` 限制容器最多用 300 MB，实际用得更少；1 GB 的服务器绰绰有余。
 
 ## 从备份还原
 
-每月那封账单邮件都附着一份压缩的数据库（见 [notify.md](notify.md#每月备份)），服务器上 `data/backups/` 里也留着最近几份。还原：
+以下步骤只适用于本地 gzip 或曾显式启用的月报附件。加密文件请使用[独立恢复目录](operations.md)。
 
 ```bash
 cd ~/autobill-docker

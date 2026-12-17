@@ -167,14 +167,16 @@ def test_login_failure_alerts_once_and_again_after_recovery(env, monkeypatch):
     monkeypatch.setenv("AUTOBILL_SMTP_PASSWORD", "smtp-still-works")
     result = runner.invoke(app, ["run"])
     assert result.exit_code == 1 and "收信失败" in result.output
-    assert len(sent("登录邮箱失败")) == 1
+    assert not sent("连续两轮收信未成功")
+    assert "health mail down" in runner.invoke(app, ["run"]).output
     runner.invoke(app, ["run"])
-    assert len(sent("登录邮箱失败")) == 1  # still broken: no repeat every half hour
+    assert len(sent("连续两轮收信未成功")) == 1  # still broken: no repeat every half hour
     monkeypatch.setenv("AUTOBILL_IMAP_PASSWORD", "app-password")
-    assert runner.invoke(app, ["run"]).exit_code == 0  # fixed: the alert is cleared
+    assert "health mail recovered" in runner.invoke(app, ["run"]).output
     monkeypatch.setenv("AUTOBILL_IMAP_PASSWORD", "revoked-again")
     runner.invoke(app, ["run"])
-    assert len(sent("登录邮箱失败")) == 2  # a new failure is news again
+    runner.invoke(app, ["run"])
+    assert len(sent("连续两轮收信未成功")) == 2  # a new incident
 
 
 def test_no_send_keeps_alerts_for_the_next_run(env, monkeypatch):

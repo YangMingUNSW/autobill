@@ -5,13 +5,14 @@ from __future__ import annotations
 import smtplib
 import time
 import traceback
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from autobill import build_label
+from autobill import backup, build_label
 from autobill.categories.ai import classify_merchants, forget_unsure
 from autobill.categories.names import merchant_key
 from autobill.categories.provider import SuggesterUnavailable, get_suggester
@@ -43,7 +44,7 @@ from autobill.service import (
     run_once,
     send_reports,
 )
-from autobill.store.db import load_bill
+from autobill.store.db import load_bill, now
 
 _sleep = time.sleep  # tests replace it
 
@@ -80,6 +81,69 @@ def main(
     ),
 ) -> None:
     """AutoBill: summarise credit-card statement e-mails into spending reports."""
+
+
+@app.command("fx-correct")
+def fx_correct(
+    day: Annotated[str, typer.Option("--day", help="Statement e-mail date, YYYY-MM-DD.")],
+    currency: Annotated[str, typer.Option("--currency")],
+    rate: Annotated[str, typer.Option("--rate", help="CNY per unit.")],
+    apply: Annotated[
+        bool, typer.Option("--apply", help="Append a correction for all reports.")
+    ] = False,
+) -> None:
+    """Preview a correction. Affects all statements on this day, never sends mail."""
+    try:
+        on = date.fromisoformat(day).isoformat()
+        value = Decimal(rate)
+    except (InvalidOperation, ValueError):
+        raise typer.BadParameter("请输入有效日期和汇率。") from None
+    if not (
+        currency.isascii()
+        and currency.isalpha()
+        and currency.isupper()
+        and len(currency) == 3
+        and currency != "CNY"
+        and value.is_finite()
+        and value > 0
+    ):
+        raise typer.BadParameter("需要三位大写外币代码和正汇率。")
+    conn = open_database()
+    row = conn.execute(
+        "SELECT rate_to_cny FROM fx_snapshots WHERE date=? AND currency=? ORDER BY id DESC LIMIT 1",
+        (on, currency),
+    ).fetchone()
+    typer.echo(f"{on} {currency} {row[0] if row else '无快照'} → {value} CNY，影响当天所有账单。")
+    if apply:
+        conn.execute(
+            "INSERT INTO fx_snapshots(date,currency,rate_to_cny,rate_date,source,recorded_at)"
+            " VALUES (?,?,?,?,'manual',?)",
+            (on, currency, str(value), on, now()),
+        )
+    else:
+        typer.echo("预览，未写入。确认后加 --apply。")
+
+
+@app.command("backup-encrypted")
+def backup_encrypted(
+    archive: Annotated[Path, typer.Argument(help="Encrypted file on a separate volume.")],
+    key_file: Annotated[Path, typer.Option("--key-file", help="Separate Fernet key file.")],
+    restore_to: Annotated[
+        Path | None, typer.Option("--restore-to", help="New database path.")
+    ] = None,
+) -> None:
+    """Export an encrypted SQLite backup or verify and restore it to a new file."""
+    try:
+        backup.transfer(
+            restore_to or data_dir() / "autobill.db",
+            archive,
+            key_file,
+            restore=restore_to is not None,
+        )
+    except Exception as exc:  # noqa: BLE001 - redact paths and key details
+        typer.echo(f"备份或还原失败（{type(exc).__name__}）。请检查密钥和路径，目标必须不存在。")
+        raise typer.Exit(1) from None
+    typer.echo("已验证并还原。" if restore_to else "已验证并写入加密备份。")
 
 
 @app.command("import-dir")

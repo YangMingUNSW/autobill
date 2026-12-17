@@ -98,12 +98,12 @@ class PortfolioCard(BaseModel):
 
 
 class BackupConfig(BaseModel):
-    """A copy of the database in the month's e-mail (autobill/backup.py). The mailbox is
-    then the off-site copy; the server keeps the last few next to the database."""
+    """Local monthly copies. Sending a full unencrypted attachment requires opt-in."""
 
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = True
+    attach_database: bool = Field(default=False, strict=True)
     keep: int = Field(default=6, ge=1)  # monthly copies kept on the server
 
 

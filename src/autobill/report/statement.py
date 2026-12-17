@@ -260,7 +260,9 @@ def daily_svg(days: list[date], values: dict[date, Decimal], average: bool = Fal
     return Markup("".join(parts))
 
 
-def build_view(bill: Bill, fx: FxRates, rules: Rules, now: datetime | None = None) -> StatementView:
+def build_view(
+    bill: Bill, fx: FxRates, rules: Rules, now: datetime | None = None, *, aggregate: bool = False
+) -> StatementView:
     rates: dict[str, Rate | None] = {}
     fx_notes: list[str] = []
     currencies = sorted(
@@ -268,14 +270,20 @@ def build_view(bill: Bill, fx: FxRates, rules: Rules, now: datetime | None = Non
     )
     for currency in currencies:
         try:
-            rates[currency] = fx.rate(currency, bill.email_date)
+            rates[currency] = fx.snapshot(currency, bill.email_date)
         except RateUnavailable:
+            if aggregate and (
+                any(t.currency == currency and t.amount for t in bill.transactions)
+                or any(b.currency == currency and b.amount_due for b in bill.balances)
+            ):
+                raise
             rates[currency] = None
             fx_notes.append(f"{currency} 取不到汇率，没有折算人民币")
         rate = rates[currency]
         if rate is not None and rate.source != "identity":
             day = rate.rate_date.isoformat() if rate.rate_date else "配置汇率"
-            fx_notes.append(f"{currency} 按 {rate.rate_to_cny} 折算人民币（{day}，Frankfurter）")
+            source = {"manual": "人工修订", "config": "估算"}.get(rate.source, "Frankfurter")
+            fx_notes.append(f"{currency} 按 {rate.rate_to_cny} 折算人民币（{day}，{source}）")
     for t in bill.transactions:
         if t.fx_rate is not None:
             fx_notes.append(f"{t.trans_date:%m-%d} 自动购汇，银行汇率 {t.fx_rate.normalize()}")

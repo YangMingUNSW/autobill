@@ -82,3 +82,18 @@ def test_config_file_fallback_is_exact(isolated_data_dir):
 
 def test_missing_config_uses_example_defaults():
     assert load_config().fx.fallback_to_cny["USD"] == Decimal("7.10")
+
+
+def test_v8_migration_reuses_cached_publication_day(tmp_path):
+    path = tmp_path / "old.db"
+    conn = connect(path)
+    conn.execute("DROP TABLE fx_snapshots")
+    conn.execute("PRAGMA user_version=8")
+    on = date(2026, 9, 3)
+    quote = FxRates(conn, FxConfig(), FakeFrankfurter(RATES)).rate("USD", on)
+    conn.close()
+    migrated = connect(path)
+    fetch = FakeFrankfurter({})
+    assert FxRates(migrated, FxConfig(), fetch).snapshot("USD", on) == quote
+    assert not fetch.calls
+    assert migrated.execute("SELECT rate_date FROM fx_snapshots").fetchone()[0] == "2026-09-02"

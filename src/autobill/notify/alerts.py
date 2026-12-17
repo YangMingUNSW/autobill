@@ -108,7 +108,7 @@ def mailbox(error: str) -> Alert:
     return Alert(
         "mailbox",
         "login",
-        "收不到账单：登录邮箱失败",
+        "连续两轮收信未成功",
         f"原因：{error}\n\n"
         "如果改过 Apple ID 密码，所有 App 专用密码都会失效：重新生成一个，填到运行 AutoBill 的"
         "机器上（服务器是 ~/.config/autobill.env）。修好之前，新账单会留在 iCloud 里，不会丢。",

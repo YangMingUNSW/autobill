@@ -44,7 +44,7 @@ FETCHED ──解析通过──▶ OK / WARN / UNVERIFIED ──▶ 发报表�
 
 ## 运行层
 - **不会同时跑两个**：Docker 里是 `autobill serve` 一个循环；不用 Docker 时是 systemd 的 oneshot 服务加定时器，上一次还没结束时不会再启动一个。所以不需要自己写文件锁。
-- **运行中出错**（邮箱登录失败、账单解析失败、不认识的邮件、新卡号）时发提醒邮件，同一个问题只发一次，见 [notify.md](notify.md#提醒邮件)。每次运行的输出在 `docker compose logs` 或 systemd 日志（`journalctl -u autobill`）里。
+- **运行中出错**（连续两轮收信失败、账单解析失败、不认识的邮件、新卡号）时发提醒邮件，同一个问题只发一次，见 [notify.md](notify.md#提醒邮件)。每次运行的输出在 `docker compose logs` 或 systemd 日志（`journalctl -u autobill`）里。
 - **解析器更新后自动重读**：每次运行开头，先把这一版解析器会读得不一样的已入库邮件重新解析一遍（`pipeline.outdated_emails()`），不用手动 `reparse`：
   - 旧版解析器读的账单（`bills.parser_version` 比现在的小）；
   - 解析器有变化时，之前没读成功的邮件（`UNRECOGNIZED`、`FAILED`、`WARN`、`UNVERIFIED`）：修好的解析器也许能读了。每封邮件的原件都在 `raw/` 里，不用重新收信。

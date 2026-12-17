@@ -38,15 +38,16 @@ def nothing_to_tell(bill: Bill) -> bool:
 
 
 def _attach_backup(conn: sqlite3.Connection, message, cycle: str, config) -> None:
-    """A gzipped copy of the database rides along with the month's e-mail. A failure here
+    """Save locally and attach only by explicit request. A failure here
     must never cost the report itself: send_pending_reports catches it and the caller
     prints it."""
     if not config.enabled:
         return
     data = backup_module.dump(conn)
-    message.add_attachment(
-        data, maintype="application", subtype="gzip", filename=backup_module.name_for(cycle)
-    )
+    if config.attach_database:
+        message.add_attachment(
+            data, maintype="application", subtype="gzip", filename=backup_module.name_for(cycle)
+        )
     folder = backup_module.database_path(conn)
     if folder is not None:
         backup_module.write(data, folder.parent / "backups", cycle, config.keep)
@@ -76,8 +77,7 @@ def send_pending_reports(
     that was not used, its empty statement coming ten days after the others. It counts
     as reported, in `quiet`, and the month's next e-mail shows it anyway.
 
-    `backup` (config.backup) carries a copy of the database out with the e-mail, so the
-    mailbox holds one per month: see autobill/backup.py.
+    `backup` (config.backup) controls retention and optional e-mail copies.
     """
     result = SendResult()
     months: dict[str, list[int]] = {}
