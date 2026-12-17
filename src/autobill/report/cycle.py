@@ -164,6 +164,7 @@ class CycleReport:
     build: str  # "0.2.0 (15fe0d7)": which version made this e-mail, in its footer
     spend_change: str = ""  # "比上期 +12%"; empty when last month has no statements
     trend: list[MonthBar] = field(default_factory=list)  # oldest first, this month last
+    fx_note: str = ""
     period: str = ""  # "9月13日–10月12日": the days the month's spending was made in
 
     def _count(self, state: str) -> int:
@@ -373,7 +374,7 @@ def month_totals(
     spend = ZERO
     categories: dict[str, Decimal] = {}
     for bill_id in bills.values():
-        view = build_view(load_bill(conn, bill_id), fx, rules)
+        view = build_view(load_bill(conn, bill_id), fx, rules, aggregate=True)
         spend += view.spend_cny_value
         for name, value in view.categories.items():
             categories[name] = categories.get(name, ZERO) + value
@@ -492,6 +493,7 @@ def build_cycle_report(
     """The whole statement month: every expected card, the spending across all of them,
     and their transactions in one list."""
     today = today or today_in_china()
+    fx.used.clear()
     latest = latest_bills(conn, cycle)
 
     expected = expected_cards(conn, cycle, portfolio)
@@ -518,7 +520,7 @@ def build_cycle_report(
             continue
 
         bill = load_bill(conn, bill_id)
-        view = build_view(bill, fx, rules, now)
+        view = build_view(bill, fx, rules, now, aggregate=True)
         cards.append(
             CardState(
                 label,
@@ -578,6 +580,7 @@ def build_cycle_report(
         spend_change=_change(spend, trend[-2].value),
         trend=trend,
         period=period_text(windows),
+        fx_note=fx.note(),
     )
 
 

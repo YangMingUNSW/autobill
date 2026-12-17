@@ -183,7 +183,7 @@ def _pieces(
                     by_month.setdefault(t.trans_date.month, []).append(t)
             for month, txns in sorted(by_month.items()):
                 part = bill.model_copy(update={"transactions": txns})
-                yield bill, month, txns, build_view(part, fx, rules)
+                yield bill, month, txns, build_view(part, fx, rules, aggregate=True)
 
 
 def _year_spend(conn: sqlite3.Connection, year: int, fx: FxRates, rules: Rules) -> Decimal | None:
@@ -205,6 +205,7 @@ def build_year_report(
     now: datetime | None = None,
 ) -> YearReport:
     """The calendar year by transaction date, counted the way the months' e-mails count."""
+    fx.used.clear()
     spend_by_month: dict[int, Decimal] = {}
     rebates = ZERO
     purchases = 0
@@ -273,6 +274,8 @@ def build_year_report(
     )
     if not complete:
         coverage += " · 仅统计已收账单，12 月可能不完整"
+    if fx.note():
+        coverage += " · " + fx.note()
     if unchecked:
         coverage += f" · {len(unchecked)} 份账单需核对"
     return YearReport(

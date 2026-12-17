@@ -14,7 +14,7 @@
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
-AutoBill reads the credit-card e-statements that Chinese banks (ABC, CCB, BOC and ICBC) send to a dedicated mailbox, parses them with fixed rules, reconciles every statement against the bank's own totals, and sends you one clean e-mail per statement month, plus a year in review each January, designed for Apple Mail on iPhone. By default, monthly reports include a full database backup. See [Privacy](#privacy).
+AutoBill reads the credit-card e-statements that Chinese banks (ABC, CCB, BOC and ICBC) send to a dedicated mailbox, parses them with fixed rules, reconciles every statement against the bank's own totals, and sends you one clean e-mail per statement month, plus a year in review each January, designed for Apple Mail on iPhone. Monthly backups stay local by default. See [Privacy](#privacy).
 
 <table>
   <tr>
@@ -47,8 +47,8 @@ AutoBill reads the credit-card e-statements that Chinese banks (ABC, CCB, BOC an
 - **Multi-currency**: original currencies kept, converted to CNY at the rate of the statement e-mail's date ([Frankfurter](https://frankfurter.dev)).
 - **Categories**: keyword rules first, then optionally an AI endpoint of yours for the merchants they miss.
 - **Read-only mailbox**: nothing is deleted, moved or marked as read.
-- **Alerts** for unrecognised e-mails, parsing failures, new cards and login failures, each sent once.
-- **Backups**: each monthly e-mail carries a compressed copy of the database.
+- **Alerts** for unrecognised e-mails, parsing failures, new cards and two consecutive mailbox failures, each sent once.
+- **Backups** are local by default. Use [encrypted export](docs/operations.md) for a separate destination.
 - **Year in review** each January: a column per month, categories, top merchants, currencies and cards.
 
 ## What the e-mails show
@@ -97,8 +97,9 @@ Every 30 minutes AutoBill reads the new statements in the mailbox folder, parses
 
 ## Privacy
 - **Your mailbox is read-only.** Folders are opened with `EXAMINE` and messages fetched with `BODY.PEEK[]`: nothing is deleted, moved or marked as read.
-- **Local storage and e-mail copies.** Original messages stay in the data directory. By default, monthly reports attach the full SQLite database, including transaction history, message metadata and classifications. Gzip compresses the attachment without encrypting it. Protect the receiving mailbox. Setting `backup.enabled: false` disables both attachments and local monthly copies.
-- **Few outbound connections:** your own IMAP and SMTP servers; [Frankfurter](https://frankfurter.dev), which receives a currency code and a date; and, only if you configure one, an AI endpoint that receives merchant name, location and currency, never amounts, dates or card numbers.
+- **Local storage.** Monthly reports omit the database by default, including on upgrade. Only `backup.attach_database: true` with backups enabled sends the full unencrypted database. Protect local snapshots and your mailbox.
+- Optional [health monitoring](docs/operations.md) sends empty HTTPS success signals only when configured.
+- **Other outbound connections:** your own IMAP and SMTP servers; [Frankfurter](https://frankfurter.dev), which receives a currency code and a date; and, only if you configure one, an AI endpoint that receives merchant name, location and currency, never amounts, dates or card numbers.
 - **The e-mails load nothing.** No remote images, no tracking pixels, no scripts.
 
 The full security model is in [SECURITY.md](SECURITY.md).
@@ -184,7 +185,7 @@ Nothing, unless you configure an endpoint. If you do, it only receives the name,
 <details>
 <summary><b>What if the server disappears?</b></summary>
 
-By default, each monthly e-mail carries a compressed copy of the database, so your mailbox is the off-site backup. Restoring it is described in [docs/deploy.md](docs/deploy.md) (Chinese).
+Keep an encrypted copy and its separate key off the server. See [recovery](docs/operations.md).
 </details>
 
 ## Acknowledgements

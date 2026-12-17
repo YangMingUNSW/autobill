@@ -54,6 +54,7 @@
   {% if r.period %}<div class="period">消费 {{ r.period }}</div>{% endif %}
   <div class="subtitle">{% if r.complete and not r.unchecked %}✓ {% endif %}{{ r.status_line }}</div>
 
+  {% if r.fx_note %}<div class="subtitle">{{ r.fx_note }}</div>{% endif %}
   <section class="card">
     <div class="caption">{% if not r.complete %}已收账单 · {% endif %}本期应还</div>
     <div class="hero">{% if r.due_total is none %}见下方各卡{% else %}{{ r.due_total | yuan }}{% endif %}</div>

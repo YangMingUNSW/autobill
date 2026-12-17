@@ -23,6 +23,7 @@ from autobill.fetch.imap import ImapSource, Mailbox, MailboxError, imap_password
 from autobill.fetch.mime import split_forwarded
 from autobill.fetch.source import RawMail
 from autobill.fx import FxRates
+from autobill.health import observe
 from autobill.notify import alerts
 from autobill.notify.mail import PASSWORD_ENV, Mailer, smtp_password
 from autobill.notify.reports import send_pending_reports, send_year_review
@@ -90,7 +91,6 @@ def run_once(send: bool = True, rescan: bool = False, say: Say = print) -> int:
     reparse_outdated(conn, config, known, say)
     try:
         with open_mailbox(config) as box:
-            alerts.clear(conn, "mailbox", "login")  # logged in: an old login alert is over
             source = ImapSource(box, conn)
             outcomes = import_mails(conn, source.iter_new(), say)
             total = len(outcomes)
@@ -102,14 +102,21 @@ def run_once(send: bool = True, rescan: bool = False, say: Say = print) -> int:
             line = f"邮箱里的新邮件 {source.stats.seen} 封，处理了 {total} 封"
             say(line + (f"；跳过：{skipped}" if skipped else ""))
     except NotReady as exc:
+        observe(data_dir(), "mail", False, say, external=send)
         say(str(exc))
         return 1
     except MailboxError as exc:
         say(f"收信失败：{exc}")
-        alerts.record(conn, [alerts.mailbox(str(exc))])
+        if observe(data_dir(), "mail", False, say, external=send) == "down":
+            alerts.record(conn, [alerts.mailbox("连续两轮未成功收信，请检查邮箱和连接。")])
         if send:
             send_alerts(conn, say)  # may fail too when both use the same password
         return 1
+    except Exception:
+        observe(data_dir(), "mail", False, say, external=send)
+        raise
+    observe(data_dir(), "mail", True, say, external=send)
+    alerts.clear(conn, "mailbox", "login")
     waiting = auto_classify(conn, config, say)
     if not send:
         say("按 --no-send 的要求，没有发送报表和提醒邮件。")

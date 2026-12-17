@@ -56,7 +56,7 @@ def test_the_month_carries_a_copy_of_the_database_that_opens(db, tmp_path):
     """The point of the whole thing: the attachment must restore to a working database."""
     conn, fx = db
     bills = conn.execute("SELECT COUNT(*) FROM bills").fetchone()[0]
-    send(conn, fx)
+    send(conn, fx, BackupConfig(attach_database=True))
     (part,) = attachments()
     assert part.get_filename() == "autobill-2026-09.db.gz"
     restored = tmp_path / "autobill.db"
@@ -70,6 +70,7 @@ def test_the_month_carries_a_copy_of_the_database_that_opens(db, tmp_path):
 def test_a_copy_stays_on_the_server_too(db, isolated_data_dir):
     conn, fx = db
     send(conn, fx)
+    assert attachments() == []
     kept = list((isolated_data_dir / "backups").glob("*.db.gz"))
     assert [p.name for p in kept] == ["autobill-2026-09.db.gz"]
     assert gzip.decompress(kept[0].read_bytes())[:15] == b"SQLite format 3"

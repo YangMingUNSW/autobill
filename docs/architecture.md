@@ -45,7 +45,7 @@ send_pending_reports()
  │       ├─ build_view()      report/statement.py：一份账单折成人民币、分好类
  │       ├─ drill.py          展开后的每一笔
  │       └─ charts.py         圆盘图、近 6 期柱状图（SVG）
- ├─ _attach_backup()          backup.py：附上压缩的数据库
+ ├─ _attach_backup()          backup.py：本地保存压缩数据库，显式启用才附到邮件
  └─ Mailer.send()             notify/mail.py；发成功才记 reported_at 和 cycle_threads
 ```
 

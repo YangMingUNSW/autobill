@@ -80,7 +80,7 @@ def test_version_1_database_is_migrated(tmp_path):
     old.execute("PRAGMA user_version = 1")
     old.close()
     conn = connect(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 8
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 9
     assert conn.execute("SELECT COUNT(*) FROM alerts").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM year_reviews").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM parser_versions").fetchone()[0] == 0

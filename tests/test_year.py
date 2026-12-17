@@ -501,3 +501,57 @@ def test_late_december_purchase_revises_automatic_review_only_once(isolated_data
     msg = mock.send.call_args.args[0]
     assert "修订版" in msg["Subject"] and "200.00" in msg.get_body(("plain",)).get_content()
     assert msg["In-Reply-To"] == sent_messages()[0]["Message-ID"]
+
+
+def test_snapshot_shared_by_month_details_and_year(isolated_data_dir):
+    from autobill.report.cycle import build_cycle_report
+
+    path = isolated_data_dir / "autobill.db"
+    conn = connect(path)
+    day = date(2026, 9, 1)
+    save_bill(conn, bill(day, [txn(1, day, "Demo", "50", "USD")], "USD"), None)
+    fake = FakeFrankfurter(RATES, down=True)
+    report = build_cycle_report(conn, "2026-09", FxRates(conn, FxConfig(), fake), load_rules(conn))
+    assert report.spend_total == "355.00" and report.merchants[0].lines.total == D("355")
+    assert "估算" in report.fx_note and len(fake.calls) == 1
+    conn.close()
+    conn = connect(path)
+    live = FakeFrankfurter(RATES)
+    assert build_year_report(
+        conn, 2026, FxRates(conn, FxConfig(), live), load_rules(conn)
+    ).spend == D("355")
+    assert not live.calls
+    args = ["fx-correct", "--day", "2026-09-02", "--currency", "USD", "--rate", "7.00"]
+    assert runner.invoke(app, args).exit_code == 0
+    assert year_from(conn, 2026).spend == D("355")
+    assert runner.invoke(app, [*args, "--apply"]).exit_code == 0
+    year = year_from(conn, 2026)
+    assert year.spend == D("350") and "人工修订" in year.coverage
+    assert [r[0] for r in conn.execute("SELECT source FROM fx_snapshots ORDER BY id")] == [
+        "config",
+        "manual",
+    ]
+
+
+def test_missing_quote_prevents_partial_mail(isolated_data_dir):
+    from autobill.notify.reports import send_pending_reports
+
+    conn = connect(isolated_data_dir / "autobill.db")
+    day = date(2026, 9, 1)
+    save_bill(conn, bill(day, [txn(1, day, "Demo", "50", "USD")], "USD"), None)
+    fx = FxRates(conn, FxConfig(fallback_to_cny={}), FakeFrankfurter({}, down=True))
+    result = send_pending_reports(
+        conn, Mailer(SMTP, "fake", FakeSMTP), fx, today=date(2026, 10, 20)
+    )
+    assert result.failed and not sent_messages()
+    assert conn.execute("SELECT reported_at FROM bills").fetchone()[0] is None
+    assert conn.execute("SELECT count(*) FROM fx_snapshots").fetchone()[0] == 0
+    assert (
+        send_pending_reports(
+            conn,
+            Mailer(SMTP, "fake", FakeSMTP),
+            FxRates(conn, FxConfig(), FakeFrankfurter(RATES)),
+            today=date(2026, 10, 20),
+        ).emails
+        == 1
+    )

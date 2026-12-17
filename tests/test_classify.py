@@ -318,7 +318,9 @@ def run_env(isolated_data_dir, sample_db, monkeypatch):
     provider._PROVIDERS.pop("fake", None)
 
 
-MAIL_CONFIG = """mail_fetcher:
+MAIL_CONFIG = """fx:
+  fallback_to_cny: {HKD: 0.90, AUD: 4.60, USD: 7.10, EUR: 7.80}
+mail_fetcher:
   enabled: true
   imap_server: imap.example.invalid
   username: me@icloud.com

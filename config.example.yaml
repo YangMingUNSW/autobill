@@ -30,8 +30,9 @@ ai:                                  # AI 分类：规则分不出来的商户�
   max_searches: 1                    # 每个商户最多搜几次：一次查不到就算了，不为难查的小店多花钱
   per_run: 20                        # 每次运行最多问几个新商户（控制费用）；没问完的，账单邮件等下一轮问完再发
 
-backup:                              # 每月那封邮件带一份数据库备份，见 docs/notify.md#每月备份
-  enabled: true                      # 关掉就不带附件，也不在服务器上留副本
+backup:                              # 本地月备份，详见 docs/operations.md
+  enabled: true                      # 本地 gzip，不加密
+  attach_database: false             # 仅明确接受未加密全库外发时开启
   keep: 6                            # 服务器上保留最近几份（邮箱里的不受影响）
 
 fx:                                  # 折算人民币用的汇率，见 docs/data-model.md#汇率

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from autobill.model import Bill, BillBalance, Transaction
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS emails (
@@ -183,6 +183,18 @@ INSERT INTO ai_categories SELECT * FROM old_categories;
 DROP TABLE old_categories;
 PRAGMA user_version = 8;
 COMMIT;
+""",
+    9: """
+CREATE TABLE IF NOT EXISTS fx_snapshots (
+    id INTEGER PRIMARY KEY,
+    date TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    rate_to_cny TEXT NOT NULL,
+    rate_date TEXT,
+    source TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS fx_snapshot_lookup ON fx_snapshots(date,currency,id);
 """,
 }
 

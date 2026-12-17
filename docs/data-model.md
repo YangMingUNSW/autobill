@@ -137,7 +137,7 @@ class Bill(BaseModel):  # 一封邮件可以产出多份 Bill（中行合并账�
   - 实测：2026-08-24 的 USD→CNY 为 6.7227，和农行账单上的购汇汇率 6.76 很接近，精度足够。
 - **缓存**：取到的汇率写入 `fx_rates` 表，以后不再重复请求。同时记下 `rate_date`，也就是汇率实际发布的日期（周末会早一两天）。
 - **当天还没公布**：查未来或还没公布的日期，Frankfurter 返回 404，程序就往前退一天再查，最多退 7 天。
-- **兜底**：联网失败时，用配置里的 `fx.fallback_to_cny`，并在报表里标注"配置汇率"。**兜底汇率不写进缓存**，下次运行还会再试一次联网。
+- **兜底**：联网失败时，用配置里的 `fx.fallback_to_cny`，并在报表里标注"配置汇率"。基础查询缓存不保存兜底值，但报表首次使用会固定快照，详见[汇率修订](operations.md)。
 - **人民币**不查汇率，直接按 1 计（Frankfurter 查 CNY→CNY 会报错）。
 - 实现在 `autobill/fx.py`，汇率全程用 `Decimal`，JSON 里的数字也按 `Decimal` 解析。
 - **计算**：本期各币种的支出合计 × 当天汇率，再相加得到人民币总额。月报按交易日归到自然月，但每笔金额仍按它所属账单的汇率折算。
@@ -160,7 +160,8 @@ class Bill(BaseModel):  # 一封邮件可以产出多份 Bill（中行合并账�
 | `category_rules` | 分类规则 | 也可以直接放在 YAML 里 |
 | `notifications`（以后） | 待发送消息（outbox），第一版用 `bills.reported_at` 代替 | **`(bill_id, channel, kind)` 唯一** |
 | `runs` | 每次运行的记录 | "运行中出错"告警要用；以后看门狗也要用 |
-| `fx_rates` | 汇率缓存 | `(date, currency)` 唯一 → `rate_to_cny`、`source`（`frankfurter` 或 `config`） |
+| `fx_rates` | 联网汇率缓存 | 日期和币种唯一 |
+| `fx_snapshots` | 版本 9 的报表快照 | 账单邮件日期、币种、折算值、来源、发布日和记录时间，人工修订追加新行 |
 | `folder_cursors` | 邮箱文件夹读到哪里 | `folder` 唯一 → `uidvalidity`、`last_uid`：只拉 UID 更大的邮件；UIDVALIDITY 变了就从头再读，靠 Message-ID 去重 |
 | `alerts` | 提醒邮件 | `(kind, key)` 唯一 → `title`、`body`、`sent_at`：同一个问题只发一次 |
 | `ai_categories` | AI 分类的结果 | `merchant` 与 `location` 联合唯一（空地点单独匹配） → `category`（采用的分类；没把握时为空）、`guess`、`confidence`、`reason`、`searched`、问的时候给了什么（`location`、`currency`）、`model`、`asked_at` |

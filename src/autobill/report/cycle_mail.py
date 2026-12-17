@@ -38,6 +38,8 @@ def plain_text(report: CycleReport) -> str:
     if report.period:
         out.append(f"消费 {report.period}")
     out.append(report.status_line)
+    if report.fx_note:
+        out.append(report.fx_note)
     if report.due_total is not None:
         out.append(f"本期应还：¥{report.due_total}")
     spent = f"本期消费：¥{report.spend_total}"

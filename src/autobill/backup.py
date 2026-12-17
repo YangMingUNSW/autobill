@@ -1,10 +1,4 @@
-"""A copy of the database, small enough to travel in the month's e-mail.
-
-Statements can be parsed again from raw/, and the AI can be asked again, but only if the
-database survives; it is the one thing here that cannot be rebuilt from somewhere else.
-So the month's e-mail carries a compressed copy of it (about 120 KB against a 490 KB
-database), and the server keeps the last few next to it. Your mailbox is then the
-off-site copy: if the server disappears, the newest monthly e-mail still has everything.
+"""Local SQLite snapshots and explicit authenticated, encrypted exports.
 
 The copy is made with SQLite's own backup, never by copying the file: in WAL mode the
 newest changes live in autobill.db-wal, and a plain copy of autobill.db leaves them behind.
@@ -17,9 +11,12 @@ harmless, and better than the other way round.
 from __future__ import annotations
 
 import gzip
+import os
 import sqlite3
 import tempfile
 from pathlib import Path
+
+from cryptography.fernet import Fernet
 
 PREFIX = "autobill-"
 SUFFIX = ".db.gz"
@@ -58,3 +55,54 @@ def write(data: bytes, folder: Path, cycle: str, keep: int) -> Path:
 
 def name_for(cycle: str) -> str:
     return f"{PREFIX}{cycle}{SUFFIX}"
+
+
+def _check(data: bytes) -> bytes:
+    raw = gzip.decompress(data)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "check.db"
+        path.write_bytes(raw)
+        conn = sqlite3.connect(path)
+        try:
+            if conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise ValueError("integrity check failed")
+            if conn.execute("PRAGMA foreign_key_check").fetchone():
+                raise ValueError("foreign key check failed")
+            conn.execute("SELECT 1 FROM bills LIMIT 0")
+        finally:
+            conn.close()
+    return raw
+
+
+def _exclusive(path: Path, contents: bytes) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(contents)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if path.read_bytes() != contents:
+            raise ValueError("read-back mismatch")
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def transfer(database: Path, archive: Path, key_file: Path, *, restore: bool) -> None:
+    # Never create an empty source DB or overwrite a live one. No automatic mail or upload.
+    key = key_file.resolve(strict=True)
+    if any(key.is_relative_to(p.resolve().parent) for p in (database, archive)):
+        raise ValueError("keep key outside both data and archive directories")
+    cipher = Fernet(key.read_bytes().strip())
+    if restore:
+        if any(Path(str(database) + ext).exists() for ext in ("-wal", "-shm", "-journal")):
+            raise ValueError("existing SQLite sidecars")
+        _exclusive(database, _check(cipher.decrypt(archive.read_bytes())))
+        return
+    conn = sqlite3.connect(database.resolve(strict=True).as_uri() + "?mode=ro", uri=True)
+    try:
+        token = cipher.encrypt(dump(conn))
+    finally:
+        conn.close()
+    _check(cipher.decrypt(token))
+    _exclusive(archive, token)

@@ -13,7 +13,7 @@ from datetime import date
 from decimal import Decimal
 
 from autobill.categories.rules import Rules
-from autobill.fx import FxRates, RateUnavailable
+from autobill.fx import FxRates
 from autobill.ledger import SPENDING_TYPES, cents
 from autobill.model import ZERO, Bill, TxnType
 from autobill.report.statement import txn_line
@@ -64,14 +64,10 @@ def day_text(day: date) -> str:
 
 
 def rates(bill: Bill, fx: FxRates) -> dict[str, Decimal]:
-    """CNY per unit of each currency on the bill, as build_view takes them; a currency
-    without a rate is left out, as build_view leaves it out of the totals."""
+    """Use the same pinned rates as the totals. Missing quotes stop the report."""
     out: dict[str, Decimal] = {}
     for currency in {t.currency for t in bill.transactions}:
-        try:
-            out[currency] = fx.rate(currency, bill.email_date).rate_to_cny
-        except RateUnavailable:
-            continue
+        out[currency] = fx.snapshot(currency, bill.email_date).rate_to_cny
     return out
 
 
